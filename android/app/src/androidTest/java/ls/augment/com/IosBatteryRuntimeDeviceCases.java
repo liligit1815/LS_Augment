@@ -94,7 +94,9 @@ final class IosBatteryRuntimeDeviceCases {
         String asset = state.get("asset");
         int level = Integer.parseInt(state.get("level"));
         int performance = Integer.parseInt(state.get("performanceMode"));
-        String expected = IosBatteryPolicy.asset(digits,
+        String fraction = state.getOrDefault("fraction", "");
+        if (!fraction.isEmpty()) require(digits && fraction.matches("[0-9]{1,2}\\.[0-9]{1,2}"), "Valid fractional overlay");
+        String expected = IosBatteryPolicy.asset(digits && fraction.isEmpty(),
                 Boolean.parseBoolean(state.get("charging")), Boolean.parseBoolean(state.get("powerSave")),
                 IosBatteryPolicy.performance(performance), Boolean.parseBoolean(state.get("dark")));
         require(expected.equals(asset), "Artwork follows the current SystemUI charging/power/contrast state");

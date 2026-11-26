@@ -22,7 +22,7 @@ for item in manifest:
 assert sorted(item['frames'] for item in manifest) == [10, 10] + [100] * 18
 
 FILES = {
-    'ls/augment/com/hook/BatteryPercentageHook.java': 'package ls.augment.com.hook;class BatteryPercentageHook{static boolean fraction;static boolean fractional(int level){return fraction;}}',
+    'ls/augment/com/hook/BatteryPercentageHook.java': 'package ls.augment.com.hook;class BatteryPercentageHook{static String reading;static String text(int level){return reading==null?String.valueOf(level):reading;}}',
     'android/os/Looper.java': 'package android.os;public class Looper{static final Looper MAIN=new Looper();public static Looper getMainLooper(){return MAIN;}public static Looper myLooper(){return MAIN;}}',
     'android/os/Handler.java': 'package android.os;public class Handler{public Handler(Looper l){}public boolean post(Runnable r){r.run();return true;}}',
     'android/database/ContentObserver.java': 'package android.database;import android.os.Handler;public class ContentObserver{public ContentObserver(Handler h){}public void onChange(boolean s){}}',
@@ -38,7 +38,7 @@ FILES = {
     'ls/augment/com/ConfigSchema.java': '''package ls.augment.com;public class ConfigSchema{public static final String STATUSBAR_NATIVE_BATTERY_ENABLED="native",STATUSBAR_CONNECTIVITY_GROUP="circle";}''',
     'ls/augment/com/SystemUiOptions.java': '''package ls.augment.com;public class SystemUiOptions{public static final String PREFIX="rm_",BATTERY_PRESET=PREFIX+"battery_preset";}''',
     'ls/augment/com/IosBatteryAssets.java': '''package ls.augment.com;import java.util.*;import java.util.function.*;public class IosBatteryAssets{public static class Sheet{public final String name;public Sheet(String n){name=n;}}public static boolean immediate=true;public static Map<String,List<Consumer<Sheet>>> pending=new HashMap<>();public static Sheet cached(String n){return immediate?new Sheet(n):null;}public static void request(android.content.Context c,String n,Consumer<Sheet> r){pending.computeIfAbsent(n,k->new ArrayList<>()).add(r);}public static void complete(String n,boolean success){List<Consumer<Sheet>> r=pending.remove(n);if(r!=null)for(Consumer<Sheet> cb:r)cb.accept(success?new Sheet(n):null);}}''',
-    'ls/augment/com/IosBatteryDrawable.java': '''package ls.augment.com;public class IosBatteryDrawable extends android.graphics.drawable.Drawable{public final String name;public int level;public IosBatteryDrawable(IosBatteryAssets.Sheet s,int l,float d){name=s.name;level=l;}public void updateLevel(int l){level=l;}}''',
+    'ls/augment/com/IosBatteryDrawable.java': '''package ls.augment.com;public class IosBatteryDrawable extends android.graphics.drawable.Drawable{public final String name;public int level;public String fraction;public IosBatteryDrawable(IosBatteryAssets.Sheet s,int l,float d){name=s.name;level=l;}public void updateLevel(int l){level=l;}public void setFraction(String s){fraction=s;}}''',
     'ls/augment/com/hook/AugmentModule.java': 'package ls.augment.com.hook;public class AugmentModule{}',
     'ls/augment/com/hook/SystemUiAdapter.java': '''package ls.augment.com.hook;import java.util.*;public class SystemUiAdapter{public static final Object PASS=new Object();public interface Patch{Object apply(Object o,Object[] a,Object r)throws Throwable;}public static Map<String,Patch> after=new HashMap<>();public static int hookNamed(AugmentModule m,ClassLoader l,String n,String c,String k,int count,Patch b,Patch a){after.put(k,a);return 1;}public static Object field(Object o,String...names){if(o==null)return null;for(String n:names)try{var f=o.getClass().getField(n);f.setAccessible(true);return f.get(o);}catch(Exception e){}return null;}public static boolean set(Object o,String n,Object v){try{var f=o.getClass().getField(n);f.setAccessible(true);f.set(o,v);return true;}catch(Exception e){return false;}}public static Object call(Object o,String n,Object...args)throws ReflectiveOperationException{for(var m:o.getClass().getMethods())if(m.getName().equals(n)&&m.getParameterCount()==args.length)return m.invoke(o,args);throw new NoSuchMethodException(n);}}''',
     'ls/augment/com/hook/FeatureSettings.java': '''package ls.augment.com.hook;import java.util.*;public class FeatureSettings{public static Map<String,String> values=new HashMap<>();public static String lastDiagnostic="";public static boolean enabled(android.content.Context c,String k){return enabled(c,k,false);}public static boolean enabled(android.content.Context c,String k,boolean d){return values.containsKey(k)?values.get(k).equals("1"):d;}public static int integer(android.content.Context c,String k,int d,int min,int max){return Integer.parseInt(values.getOrDefault(k,""+d));}public static void diagnostic(android.content.Context c,String k,String v){lastDiagnostic=v;}}''',
@@ -63,14 +63,18 @@ public class TestIosBatteryRuntime{
  static void callback(String n,Object v)throws Throwable{SystemUiAdapter.after.get(n).apply(v,new Object[0],null);}
  public static void main(String[] args)throws Throwable{
   IosBatteryHook.install(new AugmentModule(),TestIosBatteryRuntime.class.getClassLoader());config("native",1);config("rm_battery_preset",1);
-  MFVBatteryViewLayout v=new MFVBatteryViewLayout();Drawable original=v.mBatteryIconView.image,background=v.mBatteryIconView.background;
+  class DerivedBatteryLayout extends MFVBatteryViewLayout {}
+  MFVBatteryViewLayout v=new DerivedBatteryLayout();Drawable original=v.mBatteryIconView.image,background=v.mBatteryIconView.background;
   v.mBatteryLevelInsideView.alpha=.7f;v.mInsideChargeView.alpha=.6f;v.mOutsideChargeView.alpha=.8f;
   IosBatteryHook.apply(v);check(icon(v).name.equals("stat_sys_battery_digital_darkmode.png"),"inside dark digit scene");check(icon(v).level==73,"current level");
   check(v.mBatteryIconView.background==null&&v.mBatteryLevelInsideView.alpha==0&&!v.mTextHollowEffectAvailable,"remove duplicate native background/text/hollow rendering");
   check(v.mInsideChargeView.alpha==0&&v.mOutsideChargeView.alpha==0,"embedded charge artwork owns indicator");
-  BatteryPercentageHook.fraction=true;IosBatteryHook.apply(v);
-  check(!icon(v).name.contains("digital")&&v.mBatteryLevelInsideView.alpha==.7f&&!v.mBatteryLevelInsideView.mTextHollowAvailable,"fractional value uses non-digit artwork and readable native text, not an integer baked into the image");
-  BatteryPercentageHook.fraction=false;IosBatteryHook.apply(v);
+  v.mBateryLevel=99;
+  BatteryPercentageHook.reading="99.4";IosBatteryHook.apply(v);
+  check(icon(v).name.equals("stat_sys_battery_darkmode.png")&&icon(v).fraction.equals("99.4")&&v.mBatteryLevelInsideView.alpha==0,"NX809J reading and artwork drawn on one layer");
+  BatteryPercentageHook.reading="99.44";callback("updateBattery",v.mBatteryIconView);
+  check(icon(v).fraction.equals("99.44"),"subclass meter callback updates digits even at unchanged integer level");
+  BatteryPercentageHook.reading=null;IosBatteryHook.apply(v);
   check(icon(v).name.contains("digital")&&v.mBatteryLevelInsideView.alpha==0&&v.mBatteryLevelInsideView.mTextHollowAvailable,"integer rule restores original digit artwork and child hollow state");
   v.mIsCharing=true;callback("updateBatteryLevelText",v);check(icon(v).name.equals("stat_sys_battery_charge_digit_darkmode.png"),"charging update scene");
   v.mBatteryColors.mTint=-1;v.mDarkIntensity=1;callback("onKeyguardColorChanged",v);check(icon(v).name.equals("stat_sys_battery_charge_digit.png"),"keyguard uses its actual tint, not stale dark intensity");
@@ -101,6 +105,12 @@ public class TestIosBatteryRuntime{
   check(v.mBatteryIconView.image==nextNative,"disabled request cannot reactivate preset");
   config("rm_battery_preset",1);IosBatteryHook.apply(v);IosBatteryAssets.complete(first,false);check(v.mBatteryIconView.image==nextNative&&v.mBatteryLevelInsideView.alpha==.7f,"missing asset fails to native with no suppression");
   check(FeatureSettings.lastDiagnostic.startsWith("asset_unavailable:"),"material failure visible to diagnostics");
+  IosBatteryAssets.immediate=true;
+  MFVBatteryViewLayout missing=new MFVBatteryViewLayout();
+  Drawable stock=missing.mBatteryIconView.image;
+  missing.mBatteryLevelInsideView=null;
+  IosBatteryHook.apply(missing);
+  check(missing.mBatteryIconView.image==stock && FeatureSettings.lastDiagnostic.equals("missing:mBatteryLevelInsideView"),"unknown inside view keeps stock appearance");
   System.out.println("iOS battery runtime: "+checks+" ownership/state/lifecycle checks passed; 20 asset hashes verified");
  }
 }''',

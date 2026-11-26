@@ -4,13 +4,17 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.TypedArray;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -93,7 +97,38 @@ final class LauncherRecentsMemoryHook {
         }
     }
 
-    private static final class Controller {
+    /** Keep the selected day/night foreground legible over an independently colored wallpaper. */
+    static final class MemoryLabel extends TextView {
+        int outlineColor;
+
+        MemoryLabel(Context context) { super(context); }
+
+        @Override protected void onDraw(Canvas canvas) {
+            Layout layout = getLayout();
+            if (outlineColor != 0 && layout != null) {
+                Paint paint = layout.getPaint();
+                int color = paint.getColor();
+                Paint.Style style = paint.getStyle();
+                float width = paint.getStrokeWidth();
+                int saved = canvas.save();
+                try {
+                    canvas.translate(getCompoundPaddingLeft(), getExtendedPaddingTop());
+                    paint.setColor(outlineColor);
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(2 * getResources().getDisplayMetrics().density);
+                    layout.draw(canvas);
+                } finally {
+                    canvas.restoreToCount(saved);
+                    paint.setColor(color);
+                    paint.setStyle(style);
+                    paint.setStrokeWidth(width);
+                }
+            }
+            super.onDraw(canvas);
+        }
+    }
+
+    private static final class Controller implements ViewTreeObserver.OnPreDrawListener {
         final AugmentModule module;
         final WeakReference<View> owner;
         final Context context;
@@ -101,7 +136,9 @@ final class LauncherRecentsMemoryHook {
         final Handler main = new Handler(Looper.getMainLooper());
         final Runnable update = this::renderSafely;
         final Runnable snapshotChanged = this::changed;
-        TextView label;
+        MemoryLabel label;
+        ViewTreeObserver observedTree;
+        boolean enabled, lastVisibleGate;
         View nativeContainer;
         ColorStateList nativeColor;
         float savedNativeAlpha;
@@ -135,15 +172,35 @@ final class LauncherRecentsMemoryHook {
             if (closed) return;
             // Hide immediately at HOME/lock/window transitions, before the next draw.
             View view = owner.get();
-            if (!visible(view)) hide();
+            enabled = FeatureSettings.enabled(context, PREFIX + "custom");
+            ViewTreeObserver tree = enabled && view != null && view.isAttachedToWindow() ? view.getViewTreeObserver() : null;
+            if (tree != observedTree) {
+                stopObservingTree();
+                observedTree = tree;
+                if (tree != null) tree.addOnPreDrawListener(this);
+            }
+            lastVisibleGate = visible(view);
+            if (!lastVisibleGate) hide();
             main.removeCallbacks(update);
             main.post(update);
         }
 
+        void stopObservingTree() {
+            if (observedTree != null && observedTree.isAlive()) observedTree.removeOnPreDrawListener(this);
+            observedTree = null;
+        }
+
+        @Override public boolean onPreDraw() {
+            // A parent can become visible after the launcher's final overview callback.
+            // The hidden path stops the sampling timer, so that transition must wake it.
+            boolean nowVisible = visible(owner.get());
+            if (nowVisible != lastVisibleGate) changed();
+            return true;
+        }
+
         boolean visible(View view) {
-            if (view == null || !view.isAttachedToWindow() || !view.isShown()
-                    || view.getWindowVisibility() != View.VISIBLE
-                    || !FeatureSettings.enabled(context, PREFIX + "custom")) return false;
+            if (!enabled || view == null || !view.isAttachedToWindow() || !view.isShown()
+                    || view.getWindowVisibility() != View.VISIBLE) return false;
             try {
                 return overview.getBoolean(view) && contentAlpha.getFloat(view) > 0.001f;
             } catch (Throwable error) { return false; }
@@ -171,11 +228,12 @@ final class LauncherRecentsMemoryHook {
             // The module is the sole visibility switch. Never change launcher
             // preferences; legacy decorations remain suppressed while attached.
             if (FeatureSettings.hasVerifiedSnapshot(context)) hideNative();
-            if (!visible(view)) { hide(); report("visibility_gate"); return; }
+            lastVisibleGate = visible(view);
+            if (!lastVisibleGate) { hide(); report("visibility_gate"); return; }
             if (host.getWidth() <= 0 || host.getHeight() <= 0) { report("waiting_layout"); return; }
             if (label == null || label.getParent() != host) {
                 removeLabel();
-                label = new TextView(view.getContext());
+                label = new MemoryLabel(view.getContext());
                 label.setTag("ls_augment_recents_memory");
                 label.setVisibility(View.GONE);
                 // Both text styles share the same top anchor and layout region.
@@ -208,7 +266,14 @@ final class LauncherRecentsMemoryHook {
             int content = FeatureSettings.integer(context, PREFIX + "content", 5, 0, LauncherMemoryPresentation.FULL_LABELS);
             LauncherMemorySizing.Result measured=LauncherMemorySizing.measure(label,memoryScreen,region,
                     totalBytes,availableBytes,detailed?1:0,content,size,height);
-            label.setTextColor(color(view));
+            int colorMode = FeatureSettings.integer(context, PREFIX + "color_mode", 1, 0, 2);
+            ColorStateList colors = color(view, colorMode);
+            int outline = colorMode == 1 ? (colors.getDefaultColor() == Color.BLACK ? Color.WHITE : Color.BLACK) : 0;
+            if (label.outlineColor != outline) {
+                label.outlineColor = outline;
+                label.invalidate();
+            }
+            label.setTextColor(colors);
             int neededWidth=measured.width,neededHeight=measured.height;
             FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) label.getLayoutParams();
             // Use the same integer-dp limits shown by the settings editor.
@@ -332,8 +397,7 @@ final class LauncherRecentsMemoryHook {
             nativeColor = available instanceof TextView ? ((TextView) available).getTextColors() : null;
         }
 
-        ColorStateList color(View view) {
-            int mode = FeatureSettings.integer(context, PREFIX + "color_mode", 1, 0, 2);
+        ColorStateList color(View view, int mode) {
             boolean dark = (view.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                     == Configuration.UI_MODE_NIGHT_YES;
             int fallback = dark ? Color.WHITE : Color.BLACK;
@@ -406,6 +470,7 @@ final class LauncherRecentsMemoryHook {
 
         void close() {
             closed = true;
+            stopObservingTree();
             main.removeCallbacks(update);
             FeatureSettings.removeSnapshotListener(snapshotChanged);
             hide();

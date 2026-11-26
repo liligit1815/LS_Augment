@@ -228,7 +228,6 @@ final class BatteryPercentageHook {
         int rule=FeatureSettings.integer(ctx,BatteryPercentagePolicy.RULE,2,0,2);
         return BatteryPercentagePolicy.formatReading(current,sample.precise(SystemClock.elapsedRealtime()),digits,rule,sample.status);
     }
-    static boolean fractional(int fallback){return text(fallback).contains(".");}
     static void observe(ConnectivityIconSource source,Context ctx){MAIN.post(()->{start(ctx);SOURCES.put(source,Boolean.TRUE);source.refreshBatteryDisplay();});}
     static void forget(ConnectivityIconSource source){MAIN.post(()->SOURCES.remove(source));}
     private static void schedule(){MAIN.post(()->{if(!queued&&!refreshing){queued=true;MAIN.post(REFRESH);}});}

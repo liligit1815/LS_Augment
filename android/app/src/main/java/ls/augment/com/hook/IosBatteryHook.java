@@ -50,9 +50,10 @@ final class IosBatteryHook {
     }
 
     private static View owner(Object child) {
+        Object meter = child;
         while (child instanceof View) {
             View view = (View) child;
-            if (view.getClass().getSimpleName().equals("MFVBatteryViewLayout")) return view;
+            if (field(view, "mBatteryIconView") == meter) return view;
             child = view.getParent();
         }
         return null;
@@ -87,15 +88,22 @@ final class IosBatteryHook {
             return;
         }
         Object raw = field(owner, "mBatteryIconView");
-        if (!(raw instanceof ImageView)) return;
+        int style = FeatureSettings.integer(owner.getContext(), SystemUiOptions.PREFIX + "battery_style", 0, 0, 6);
+        boolean digits = IosBatteryPolicy.containsDigits(style, integer(owner, "mShowMode", 0));
+        Object inside = field(owner, "mBatteryLevelInsideView");
+        if (!(raw instanceof ImageView) || (digits && !(inside instanceof View))) {
+            if (state != null) { STATES.remove(owner); state.restore(owner); }
+            FeatureSettings.diagnostic(owner.getContext(), "ls_augment_ios_battery_runtime",
+                    !(raw instanceof ImageView) ? "missing:mBatteryIconView" : "missing:mBatteryLevelInsideView");
+            return;
+        }
         if (state == null) { state = new State(); STATES.put(owner, state); }
         ImageView meter = (ImageView) raw;
         if (!(meter.getDrawable() instanceof IosBatteryDrawable)) state.nativeDrawable = meter.getDrawable();
         if (meter.getBackground() != null) state.nativeBackground = meter.getBackground();
         int level = integer(owner, "mBateryLevel", 100);
-        int style = FeatureSettings.integer(owner.getContext(), SystemUiOptions.PREFIX + "battery_style", 0, 0, 6);
-        boolean digits = IosBatteryPolicy.containsDigits(style, integer(owner, "mShowMode", 0));
-        boolean fractional = digits && BatteryPercentageHook.fractional(level);
+        String reading = digits ? BatteryPercentageHook.text(level) : "";
+        String fraction = reading.contains(".") ? reading : "";
         boolean charging = Boolean.TRUE.equals(field(owner, "mIsCharing"));
         boolean powerSave = IosBatteryPolicy.powerSave(gamePowerMode, Boolean.TRUE.equals(field(owner, "mIsPowerSave")));
         Object intensity = field(owner, "mDarkIntensity");
@@ -106,7 +114,7 @@ final class IosBatteryHook {
             int tint = tintValue instanceof Number ? ((Number)tintValue).intValue() : integer(meter, "mContentColor", Color.WHITE);
             dark = Color.red(tint) * .299f + Color.green(tint) * .587f + Color.blue(tint) * .114f < 128;
         }
-        String asset = IosBatteryPolicy.asset(digits && !fractional, charging, powerSave, IosBatteryPolicy.performance(gamePowerMode), dark);
+        String asset = IosBatteryPolicy.asset(digits && fraction.isEmpty(), charging, powerSave, IosBatteryPolicy.performance(gamePowerMode), dark);
         if (!asset.equals(state.asset)) {
             IosBatteryAssets.Sheet sheet = IosBatteryAssets.cached(asset);
             if (sheet != null) state.setSheet(owner, asset, sheet, level);
@@ -124,17 +132,20 @@ final class IosBatteryHook {
                             "ls_augment_ios_battery_runtime", "asset_unavailable:" + asset);
                 });
             }
+        } else {
+            // A palette can switch back before the outstanding sheet finishes loading.
+            state.requested = asset;
         }
-        if (state.drawable == null) return; // Native appearance remains visible until the APK asset is ready.
+        if (!asset.equals(state.asset)) return;
         state.drawable.updateLevel(level);
+        state.drawable.setFraction(fraction);
         if (meter.getDrawable() != state.drawable) meter.setImageDrawable(state.drawable);
         if (meter.getBackground() != null) meter.setBackground(null);
         state.active = true;
         Object hollow = field(owner, "mTextHollowEffectAvailable");
         if (!state.hollowCaptured) { state.nativeHollow = Boolean.TRUE.equals(hollow); state.hollowCaptured = true; }
         set(owner, "mTextHollowEffectAvailable", false);
-        state.suppressOrRestore(field(owner, "mBatteryLevelInsideView"), !fractional);
-        state.childHollow(field(owner, "mBatteryLevelInsideView"),fractional);
+        state.suppressOrRestore(inside, true);
         // The iOS charging sheets already contain their charging appearance. Preserve a native bypass indicator.
         boolean bypass = integer(owner, "mChargingSeparation", 0) == 1;
         state.suppressOrRestore(field(owner, "mInsideChargeView"), !bypass);
@@ -142,7 +153,7 @@ final class IosBatteryHook {
         observePower(owner.getContext());
         String diagnostic = "asset=" + state.asset + ";level=" + level + ";digits=" + digits
                 + ";charging=" + charging + ";powerSave=" + powerSave + ";performanceMode=" + gamePowerMode
-                + ";dark=" + dark;
+                + ";dark=" + dark + ";fraction=" + fraction;
         if (!diagnostic.equals(state.diagnostic)) {
             state.diagnostic = diagnostic;
             FeatureSettings.diagnostic(owner.getContext(), "ls_augment_ios_battery_runtime", diagnostic);
@@ -183,27 +194,16 @@ final class IosBatteryHook {
         String asset = "", requested = "", diagnostic = "";
         boolean active, nativeHollow, hollowCaptured;
         final Map<View, Float> alphas = new WeakHashMap<>();
-        View hollowChild;Boolean childHollow;
-        void childHollow(Object raw,boolean suppress){
-            if(!(raw instanceof View))return;
-            Object current=field(raw,"mTextHollowAvailable");if(!(current instanceof Boolean))return;
-            try{
-                if(suppress){if(childHollow==null||Boolean.TRUE.equals(current))childHollow=(Boolean)current;hollowChild=(View)raw;call(raw,"setTextHollowEffectAvailable",false);}
-                else if(childHollow!=null){if(Boolean.FALSE.equals(current))call(raw,"setTextHollowEffectAvailable",childHollow);childHollow=null;hollowChild=null;}
-            }catch(ReflectiveOperationException ignored){}
-        }
         void setSheet(View owner, String name, IosBatteryAssets.Sheet sheet, int level) {
             asset = name; requested = name;
             drawable = new IosBatteryDrawable(sheet, level, owner.getResources().getDisplayMetrics().density);
         }
-        void suppress(Object raw) { suppressOrRestore(raw, true); }
         void suppressOrRestore(Object raw, boolean hide) {
             if (!(raw instanceof View)) return; View view = (View) raw;
             if (hide) { if (!alphas.containsKey(view)) alphas.put(view, view.getAlpha()); if (view.getAlpha() != 0) view.setAlpha(0); }
             else { Float original = alphas.remove(view); if (original != null) view.setAlpha(original); }
         }
         void restore(View owner) {
-            childHollow(hollowChild,false);
             Object raw = field(owner, "mBatteryIconView");
             if (active && raw instanceof ImageView) {
                 ImageView meter = (ImageView) raw;

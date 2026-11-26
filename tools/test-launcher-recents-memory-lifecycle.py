@@ -14,9 +14,71 @@ SOURCES = {
     'android/graphics/Rect.java': 'package android.graphics;public class Rect {public int left,top,right,bottom;}',
     'android/graphics/Paint.java': '''package android.graphics;
 public class Paint {
+    public enum Style {FILL,STROKE}
+    private int color;private Style style=Style.FILL;private float stroke;
+    public int getColor(){return color;}public void setColor(int v){color=v;}
+    public Style getStyle(){return style;}public void setStyle(Style v){style=v;}
+    public float getStrokeWidth(){return stroke;}public void setStrokeWidth(float v){stroke=v;}
     public float size=12,forcedAdvance=Float.NaN;public int forcedInkLeft=0,forcedInkRight=-1;
     public float measureText(String text,int start,int end){return Float.isNaN(forcedAdvance)?(end-start)*size*.5f:forcedAdvance;}
     public void getTextBounds(String text,int start,int end,Rect out){out.left=forcedInkLeft;out.right=forcedInkRight<0?(int)Math.ceil(measureText(text,start,end)):forcedInkRight;out.top=0;out.bottom=(int)Math.ceil(size);}
+}''',
+    'android/graphics/Canvas.java': '''package android.graphics;
+public class Canvas {
+    public int color, fills, strokes;public float strokeWidth;
+    public int save(){return 1;}public void restoreToCount(int v){}public void translate(float x,float y){}
+    public void draw(Paint p){if(p.getStyle()==Paint.Style.STROKE){strokes++;color=p.getColor();strokeWidth=p.getStrokeWidth();}else fills++;}
+}''',
+    'ls/augment/com/hook/ContrastCanvas.java': '''package ls.augment.com.hook;
+import java.awt.*;
+import java.awt.image.BufferedImage;
+/** Rasterize the hook's draw calls on a same-color host surface, using desktop glyph metrics. */
+final class ContrastCanvas extends android.graphics.Canvas {
+    final int background;
+    final String[] lines;
+    final BufferedImage bitmap;
+    ContrastCanvas(String text,int background){
+        this.background=background;
+        lines=text.split("\\n");
+        bitmap=new BufferedImage(300,lines.length*24,BufferedImage.TYPE_INT_RGB);
+        Graphics2D g=bitmap.createGraphics();
+        g.setColor(new Color(background));g.fillRect(0,0,bitmap.getWidth(),bitmap.getHeight());g.dispose();
+    }
+    @Override public void draw(android.graphics.Paint p){
+        super.draw(p);
+        Graphics2D g=bitmap.createGraphics();
+        g.setFont(new Font(Font.DIALOG,Font.PLAIN,Math.round(p.size)));
+        g.setColor(new Color(p.getColor()));
+        for(int i=0;i<lines.length;i++){
+            Shape glyphs=g.getFont().createGlyphVector(g.getFontRenderContext(),lines[i]).getOutline(2,18+i*24);
+            if(p.getStyle()==android.graphics.Paint.Style.STROKE){g.setStroke(new BasicStroke(p.getStrokeWidth()));g.draw(glyphs);}
+            else g.fill(glyphs);
+        }
+        g.dispose();
+    }
+    boolean allLinesVisible(){
+        for(int i=0;i<lines.length;i++){
+            int count=0;
+            for(int y=i*24;y<(i+1)*24;y++)for(int x=0;x<bitmap.getWidth();x++)
+                if(bitmap.getRGB(x,y)!=background)count++;
+            if(count<25)return false;
+        }
+        return true;
+    }
+}''',
+    'android/text/Layout.java': '''package android.text;
+public class Layout {private final android.graphics.Paint paint;public Layout(android.graphics.Paint p){paint=p;}
+    public android.graphics.Paint getPaint(){return paint;}
+    public void draw(android.graphics.Canvas canvas){canvas.draw(paint);}
+}''',
+    'android/view/ViewTreeObserver.java': '''package android.view;
+public class ViewTreeObserver {
+    public interface OnPreDrawListener {boolean onPreDraw();}
+    public final java.util.List<OnPreDrawListener> listeners=new java.util.ArrayList<>();
+    public boolean isAlive(){return true;}
+    public void addOnPreDrawListener(OnPreDrawListener l){listeners.add(l);}
+    public void removeOnPreDrawListener(OnPreDrawListener l){listeners.remove(l);}
+    public void frame(){for(OnPreDrawListener l:new java.util.ArrayList<>(listeners))l.onPreDraw();}
 }''',
     'android/view/WindowInsets.java': 'package android.view;public class WindowInsets {public android.graphics.Insets safe=new android.graphics.Insets();public android.graphics.Insets getInsetsIgnoringVisibility(int type){return safe;}public static class Type {public static int systemBars(){return 1;}public static int displayCutout(){return 2;}}}',
     'android/os/Looper.java': 'package android.os; public class Looper { public static Looper getMainLooper(){return new Looper();} }',
@@ -35,7 +97,7 @@ public class Handler {
     'android/content/res/Configuration.java': '''package android.content.res;
 public class Configuration {public static final int ORIENTATION_LANDSCAPE=2,UI_MODE_NIGHT_MASK=48,UI_MODE_NIGHT_YES=32; public int orientation=1,uiMode=16;}''',
     'android/content/res/ColorStateList.java': '''package android.content.res;
-public class ColorStateList {public final int color;private ColorStateList(int c){color=c;}public static ColorStateList valueOf(int c){return new ColorStateList(c);}}''',
+public class ColorStateList {public final int color;private ColorStateList(int c){color=c;}public int getDefaultColor(){return color;}public static ColorStateList valueOf(int c){return new ColorStateList(c);}}''',
     'android/content/res/TypedArray.java': '''package android.content.res;
 public class TypedArray {public ColorStateList getColorStateList(int i){return ColorStateList.valueOf(0xccffffff);}public void recycle(){}}''',
     'android/content/res/Resources.java': '''package android.content.res;
@@ -54,6 +116,8 @@ public class ActivityManager {public volatile int samples;public volatile Thread
     'android/view/View.java': '''package android.view;
 import android.content.Context;import android.content.res.Resources;
 public class View {
+    private final ViewTreeObserver tree=new ViewTreeObserver();
+    public ViewTreeObserver getViewTreeObserver(){return getRootView().tree;}public void invalidate(){}
     public static final int VISIBLE=0,INVISIBLE=4,GONE=8,TEXT_DIRECTION_LOCALE=5,IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS=4;
     public final Context context;public ViewGroup parent;public int id,visibility=VISIBLE,windowVisibility=VISIBLE,width=1080,height=1920,accessibility,measuredHeight,measuredWidth;public float rotation;public boolean attached=true;public float alpha=1;public Object tag;public ViewGroup.LayoutParams params;
     public View(Context c){context=c;}public Context getContext(){return context;}public Resources getResources(){return context.getResources();}
@@ -82,6 +146,9 @@ public class FrameLayout extends ViewGroup {public FrameLayout(Context c){super(
     'android/widget/TextView.java': '''package android.widget;
 import android.content.Context;import android.content.res.ColorStateList;import android.view.View;import android.view.Gravity;
 public class TextView extends View {
+    protected void onDraw(android.graphics.Canvas canvas){paint.setColor(colors.color);canvas.draw(paint);}
+    public int getCompoundPaddingLeft(){return getPaddingLeft();}public int getExtendedPaddingTop(){return getPaddingTop();}
+    public android.text.Layout getLayout(){return new android.text.Layout(paint);}
     public CharSequence text="";public float size=12;public ColorStateList colors=ColorStateList.valueOf(0xccffffff);public int gravity,paddingLeft,paddingRight;public final android.graphics.Paint paint=new android.graphics.Paint();
     public TextView(Context c){super(c);}public void setGravity(int v){gravity=v;}public void setTextDirection(int v){}public void setIncludeFontPadding(boolean v){}
     public void setTextSize(int unit,float v){size=v;paint.size=v;}public void setText(CharSequence v){text=v;}public CharSequence getText(){return text;}public android.graphics.Paint getPaint(){return paint;}
@@ -152,6 +219,27 @@ public class TestLauncherRecentsMemoryLifecycle {
             FeatureSettings.set("color_mode","1");context.resources.config.uiMode=16;module.call("onLayout",recents,false,0,0,1080,1920);Handler.drain();check(text.colors.color==0xff000000,"system light color");context.resources.config.uiMode=32;module.call("onLayout",recents,false,0,0,1080,1920);Handler.drain();check(text.colors.color==0xffffffff,"system dark color");
             FeatureSettings.set("color_mode","2");FeatureSettings.set("light_color","#FFFF00FF");FeatureSettings.set("dark_color","#FF00FF00");Handler.drain();check(text.colors.color==0xff00ff00,"custom dark color");context.resources.config.uiMode=16;module.call("onLayout",recents,false,0,0,1080,1920);Handler.drain();check(text.colors.color==0xffff00ff,"custom light color");FeatureSettings.set("light_color","invalid");Handler.drain();check(text.colors.color==0xff000000,"invalid color falls back");FeatureSettings.set("color_mode","0");Handler.drain();check(text.colors.color==0xccffffff,"native/theme color preserved");
             FeatureSettings.set("style","1");FeatureSettings.set("content","0");FeatureSettings.set("detailed_size","40");FeatureSettings.set("portrait_height","24");Handler.drain();check(((FrameLayout.LayoutParams)text.params).height==24&&text.size<40,"large multiline text shrinks within configured height");
+            LauncherRecentsMemoryHook.MemoryLabel memoryLabel=(LauncherRecentsMemoryHook.MemoryLabel)text;
+            android.graphics.Canvas stockCanvas=new android.graphics.Canvas();
+            memoryLabel.onDraw(stockCanvas);
+            check(stockCanvas.strokes==0 && stockCanvas.fills==1,"stock color keeps original draw");
+            FeatureSettings.set("color_mode","1");FeatureSettings.set("detailed_size","12");FeatureSettings.set("portrait_height","65");Handler.drain();
+            for(int night:new int[]{16,32}){
+                context.resources.config.uiMode=night;
+                module.call("onLayout",recents,false,0,0,1080,1920);Handler.drain();
+                ContrastCanvas canvas=new ContrastCanvas(text.text.toString(),text.colors.color);
+                text.paint.setColor(text.colors.color);
+                canvas.draw(text.paint);
+                check(!canvas.allLinesVisible(),"unoutlined matching foreground and background reproduce the report");
+                canvas.fills=0;
+                memoryLabel.onDraw(canvas);
+                int expectedOutline=night==16?0xffffffff:0xff000000;
+                check(canvas.strokes==1 && canvas.fills==1 && canvas.strokeWidth>0 && canvas.color==expectedOutline && canvas.lines.length==3 && canvas.allLinesVisible(),"three lines remain visible on a background identical to the fill");
+            }
+            host.setVisibility(View.INVISIBLE);host.getViewTreeObserver().frame();Handler.drain();
+            check(text.visibility==View.GONE,"hidden ancestor stops the label");
+            host.setVisibility(View.VISIBLE);host.getViewTreeObserver().frame();settle(host);
+            check(text.visibility==View.VISIBLE,"ancestor-only re-entry wakes label without launcher callback");
             module.call("setContentAlpha",recents,.4f);Handler.drain();check(text.alpha==.4f,"decoration follows native content animation alpha");
             module.call("setOverviewStateEnabled",recents,false);check(text.visibility==View.GONE,"HOME hides immediately before queued callbacks");Handler.drain();check(text.visibility==View.GONE,"HOME cannot be reopened by pending update");
             module.call("setOverviewStateEnabled",recents,true);settle(host);module.call("onWindowVisibilityChanged",recents,View.INVISIBLE);check(text.visibility==View.GONE,"background window hides immediately");module.call("onWindowVisibilityChanged",recents,View.VISIBLE);settle(host);
@@ -159,6 +247,7 @@ public class TestLauncherRecentsMemoryLifecycle {
             FeatureSettings.set("custom","1");settle(host);check(label(host)==text,"ON reuses one decoration");check(recents.children.size()==1&&host.children.size()==baseline+1,"toggles never accumulate views");
             module.call("onDetachedFromWindow",recents);Handler.drain();check(host.children.size()==baseline,"detach removes only module decoration");check(FeatureSettings.listeners.isEmpty(),"detach unregisters settings listener");check(FeatureSettings.diagnostics.get("ls_augment_rm_recents_memory_state").startsWith("detached;"),"detached diagnostic");if(nativeMemory!=null)check(nativeMemory.alpha==.7f&&nativeMemory.accessibility==2,"detached legacy view returns original attributes");
             check(recents.originals>8,"native callbacks proceed");
+            check(host.getViewTreeObserver().listeners.isEmpty(),"detaching releases the draw listener");
         }
         // A controlled glyph overhang reproduces the missing right half of a
         // last character. Values below are a boundary fixture, not measured
