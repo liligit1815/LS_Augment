@@ -19,27 +19,47 @@ files = {
  'android/os/Process.java': 'package android.os;public class Process {public static int myPid(){return 1234;}public static long getStartElapsedRealtime(){return 100;}}',
  'android/os/SystemClock.java': 'package android.os;public class SystemClock {public static long elapsedRealtime(){return 10000;}}',
  'android/graphics/Bitmap.java': '''package android.graphics;public class Bitmap {public enum Config{ARGB_8888} public boolean recycled;
- public boolean isRecycled(){return recycled;}public void recycle(){recycled=true;}public int getWidth(){return 24;}public int getHeight(){return 24;}
- public static Bitmap createBitmap(int w,int h,Config c){return new Bitmap();}}''',
+ private final int width,height;public Bitmap(){this(24,24);}public Bitmap(int w,int h){width=w;height=h;}
+ public boolean isRecycled(){return recycled;}public void recycle(){recycled=true;}public int getWidth(){return width;}public int getHeight(){return height;}
+ public static Bitmap createBitmap(int w,int h,Config c){return new Bitmap(w,h);}}''',
  'android/graphics/BitmapFactory.java': '''package android.graphics;public class BitmapFactory {public static class Options {public boolean inJustDecodeBounds;public int outWidth=24,outHeight=24,inSampleSize;public Bitmap.Config inPreferredConfig;}
  public static Bitmap decodeByteArray(byte[] b,int a,int n,Options o){return new Bitmap();}}''',
- 'android/graphics/Paint.java': 'package android.graphics;public class Paint {public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=2;public Paint(){}public Paint(int flags){}private int alpha=180;public int getAlpha(){return alpha;}public void setAlpha(int a){alpha=a;}}',
+ 'android/graphics/Paint.java': 'package android.graphics;public class Paint {public static final int ANTI_ALIAS_FLAG=1,FILTER_BITMAP_FLAG=2;public Paint(){}public Paint(int flags){}private int alpha=180;public int getAlpha(){return alpha;}public void setAlpha(int a){alpha=a;}public enum Align{CENTER}public void setTextAlign(Align a){}public void setTextSize(float s){}public void setColor(int c){}}',
  'android/graphics/RectF.java': 'package android.graphics;public class RectF {public float left,top,right,bottom;public void set(float l,float t,float r,float b){left=l;top=t;right=r;bottom=b;}public float width(){return right-left;}public float height(){return bottom-top;}public boolean isEmpty(){return left>=right||top>=bottom;}public float centerX(){return (left+right)/2;}public float centerY(){return (top+bottom)/2;}}',
- 'android/graphics/Path.java': 'package android.graphics;public class Path {public RectF bounds=new RectF();public void computeBounds(RectF r,boolean exact){r.set(bounds.left,bounds.top,bounds.right,bounds.bottom);}}',
+ 'android/graphics/Path.java': 'package android.graphics;public class Path {public RectF bounds=new RectF();public void computeBounds(RectF r,boolean exact){r.set(bounds.left,bounds.top,bounds.right,bounds.bottom);}public void reset(){}public void close(){}public void moveTo(float x,float y){}public void cubicTo(float a,float b,float c,float d,float e,float f){}}',
  'android/graphics/Rect.java': 'package android.graphics;public class Rect {public int left,top,right,bottom;public void set(int l,int t,int r,int b){left=l;top=t;right=r;bottom=b;}}',
- 'android/graphics/Canvas.java': '''package android.graphics;public class Canvas {public int saves,visiblePaths,bitmapCalls;public boolean clipped,mirrored,failBitmap;public Bitmap seen;public float left,right;public int alpha;
+ 'android/graphics/Canvas.java': '''package android.graphics;public class Canvas {public int saves,visiblePaths,bitmapCalls;public boolean clipped,mirrored,failBitmap;public Bitmap seen;public float left,right,top,bottom;public int alpha;
  public Canvas(){}public Canvas(Bitmap b){}public void scale(float a,float b,float c,float d){if(a<0)mirrored=true;}public void drawBitmap(Bitmap b,float x,float y,Paint p){}
+ public void drawText(String text,float x,float y,Paint paint){}
  public int save(){return ++saves;}public void restoreToCount(int c){saves=c-1;clipped=false;}public void clipRect(int a,int b,int c,int d){clipped=true;}
  public void drawPath(Path p,Paint paint){if(!clipped)visiblePaths++;}
- public void drawBitmap(Bitmap b,Rect src,RectF dst,Paint p){if(failBitmap)throw new IllegalStateException("bitmap draw failed");bitmapCalls++;seen=b;left=dst.left;right=dst.right;alpha=p.getAlpha();}}
+ public void drawBitmap(Bitmap b,Rect src,RectF dst,Paint p){if(failBitmap)throw new IllegalStateException("bitmap draw failed");if(src!=null)throw new AssertionError("cropped bitmap");bitmapCalls++;seen=b;left=dst.left;right=dst.right;top=dst.top;bottom=dst.bottom;alpha=p.getAlpha();}}
  ''',
- 'android/view/View.java': '''package android.view;public class View {public android.content.Context getContext(){return new android.content.Context();}
+ 'android/view/View.java': '''package android.view;public class View {public View(){}public View(android.content.Context c){}public android.content.Context getContext(){return new android.content.Context();}
+ public void setBackground(Object d){}public void invalidate(){}public boolean isAttachedToWindow(){return true;}
+ protected void onAttachedToWindow(){}protected void onDetachedFromWindow(){}protected void onDraw(android.graphics.Canvas c){}
  public android.content.res.Resources getResources(){return new android.content.res.Resources();}public int getWidth(){return 200;}public int getHeight(){return 400;}}''',
  'io/github/libxposed/api/XposedInterface.java': 'package io.github.libxposed.api;public interface XposedInterface {interface HookHandle {void unhook();}}',
  'ls/augment/com/ConfigSnapshot.java': '''package ls.augment.com;import java.util.*;public class ConfigSnapshot {
  public long revision=1;public final Map<String,String> values=new HashMap<>();public String get(String k){return values.getOrDefault(k,k.endsWith("asset")?"":k.endsWith("scale_percent")?"100":"0");}public static ConfigSnapshot safeDefaults(){return new ConfigSnapshot();}}''',
  'ls/augment/com/ConfigSchema.java': 'package ls.augment.com;public class ConfigSchema{public static final String SYSTEMUI_MASTER="ls_augment_systemui_enabled";}',
  'ls/augment/com/BuildConfig.java': 'package ls.augment.com;public class BuildConfig{public static final int VERSION_CODE=20454;}',
+ 'ls/augment/com/UiKit.java': 'package ls.augment.com;class UiKit{int text,accentContainer;int dp(int value){return value;}Object round(int c,int r){return null;}}',
+ 'ls/augment/com/PreviewFixture.java': '''package ls.augment.com;
+ import android.graphics.*;
+ public class PreviewFixture {
+   public static Canvas draw(int side,Bitmap icon,Bitmap mask,int inset){
+     ConfigSnapshot config=new ConfigSnapshot();
+     config.values.put(BackGestureIconPolicy.key(side,"mode"),"1");
+     config.values.put(BackGestureIconPolicy.key(side,"asset"),"a".repeat(64));
+     config.values.put(BackGestureIconPolicy.key(side,"scale_percent"),"520");
+     config.values.put(BackGestureIconPolicy.key(side,"background_scale_percent"),"300");
+     config.values.put(BackGestureIconPolicy.key(side,"inset_dp"),String.valueOf(inset));
+     BackGesturePreview preview=new BackGesturePreview(new android.content.Context(),side,new UiKit());
+     preview.update(icon==null?null:new GestureArtwork(icon),mask==null?null:new GestureArtwork(mask),new BackGestureIconPolicy.Side(config::get,side));
+     Canvas canvas=new Canvas();preview.onDraw(canvas);return canvas;
+   }
+ }''',
  'ls/augment/com/hook/FeatureSettings.java': '''package ls.augment.com.hook;class FeatureSettings {
  static ls.augment.com.ConfigSnapshot current=ls.augment.com.ConfigSnapshot.safeDefaults();static final java.util.Map<String,String> diagnostics=new java.util.HashMap<>();
  static ls.augment.com.ConfigSnapshot snapshot(android.content.Context c){return current;}
@@ -60,12 +80,12 @@ files = {
  public static Bitmap getIcon(boolean hover){return gesture&&!hover?mBack:mSide;}}''',
  'com/zte/feature/fullscreen_gesture/SeaWaveView.java': '''package com.zte.feature.fullscreen_gesture;
  import android.graphics.*;import android.content.Context;import ls.augment.com.hook.AugmentModule;
- public class SeaWaveView extends android.view.View {public int mPosition,calls,seenAlpha,seenLeft;public boolean mIsHover,fail,draw=true,nest;
+ public class SeaWaveView extends android.view.View {public int mPosition,calls,seenAlpha,seenLeft,nativeLeft=20;public boolean mIsHover,fail,draw=true,nest;
  public Rect mIconRect=new Rect();public Paint mIconPaint=new Paint();public Bitmap seen;public SeaWaveView nested;
  public Path mPath=new Path(),mLinePath=new Path();public Paint mWavePaint=new Paint(),mLinePaint=new Paint();public float mScale=1;public boolean waveFail;public int waveCalls;
  public void drawWave(Canvas canvas){waveCalls++;mPath.bounds.set(mPosition==0?0:176,50,mPosition==0?24:200,350);mLinePath.bounds=mPath.bounds;canvas.drawPath(mPath,mWavePaint);canvas.drawPath(mLinePath,mLinePaint);if(waveFail)throw new IllegalStateException("OEM wave failed");}
- public void init(Context c){}public void onActionDown(float a,float b,float c){}public void onActionUp(float a,android.animation.Animator.AnimatorListener b){}public void updateIconRect(){mIconRect.set(20,40,44,64);}
- public void onDraw(Canvas c) throws Throwable{drawIcon(c);}
+ public void init(Context c){}public void onActionDown(float a,float b,float c){}public void onActionUp(float a,android.animation.Animator.AnimatorListener b){}public void updateIconRect(){mIconRect.set(nativeLeft,40,nativeLeft+24,64);}
+ public void onDraw(Canvas c){try{drawIcon(c);}catch(Throwable e){throw new AssertionError(e);}}
  public void drawIcon(Canvas canvas)throws Throwable {calls++;if(!draw)return;updateIconRect();
  if(nest)AugmentModule.call(nested,SeaWaveView.class,"drawIcon",new Class[]{Canvas.class},canvas);
  seen=(Bitmap)AugmentModule.call(null,GestureIcon.class,"getIcon",new Class[]{boolean.class},mIsHover);seenAlpha=mIconPaint.getAlpha();seenLeft=mIconRect.left;
@@ -76,11 +96,12 @@ files = {
  public class TestBackGestureRuntime {
  static int checks;static void check(boolean b,String m){checks++;if(!b)throw new AssertionError(m);}
  static void set(String name,Object v)throws Exception{Field f=BackGestureIconHook.class.getDeclaredField(name);f.setAccessible(true);f.set(null,v);}
- static Object state(boolean enabled,Bitmap left,Bitmap right)throws Exception {
+ static Object state(boolean enabled,Bitmap left,Bitmap right)throws Exception {return state(enabled,left,right,100,10,100);}
+ static Object state(boolean enabled,Bitmap left,Bitmap right,int iconScale,int inset,int maskScale)throws Exception {
  ConfigSnapshot s=new ConfigSnapshot();s.values.put(BackGestureIconPolicy.ENABLED,enabled?"1":"0");
  for(int side=0;side<2;side++){s.values.put(BackGestureIconPolicy.key(side,"mode"),"1");s.values.put(BackGestureIconPolicy.key(side,"asset"),(side==0?"a":"b").repeat(64));
  s.values.put(BackGestureIconPolicy.key(side,"background_asset"),"c".repeat(64));
- s.values.put(BackGestureIconPolicy.key(side,"opacity_percent"),"50");s.values.put(BackGestureIconPolicy.key(side,"inset_dp"),"10");s.values.put(BackGestureIconPolicy.key(side,"scale_percent"),"100");}
+ s.values.put(BackGestureIconPolicy.key(side,"opacity_percent"),"50");s.values.put(BackGestureIconPolicy.key(side,"inset_dp"),String.valueOf(inset));s.values.put(BackGestureIconPolicy.key(side,"scale_percent"),String.valueOf(iconScale));s.values.put(BackGestureIconPolicy.key(side,"background_scale_percent"),String.valueOf(maskScale));}
  Class<?> type=Class.forName("ls.augment.com.hook.BackGestureIconHook$State");Constructor<?> constructor=type.getDeclaredConstructor(ConfigSnapshot.class);constructor.setAccessible(true);Object result=constructor.newInstance(s);
  Field images=type.getDeclaredField("images");images.setAccessible(true);GestureArtwork[] a=(GestureArtwork[])images.get(result);a[0]=left==null?null:new GestureArtwork(left);a[1]=right==null?null:new GestureArtwork(right);return result;}
  static void down(SeaWaveView view)throws Throwable{AugmentModule.call(view,SeaWaveView.class,"onActionDown",new Class[]{float.class,float.class,float.class},1f,1f,1f);}
@@ -123,14 +144,37 @@ files = {
  }
  public static void main(String[] args)throws Throwable {
  try {
+ if(args.length>0){
+   AugmentModule legacy=new AugmentModule();AugmentModule.active=legacy;
+   check(BackGestureIconHook.install(legacy,TestBackGestureRuntime.class.getClassLoader())==5,"missing optional wave method preserves icon hooks");
+   Bitmap icon=new Bitmap();Object config=state(true,icon,null,520,-28,300);
+   set("requested",config);set("ready",config);SeaWaveView edge=new SeaWaveView(){};down(edge);draw(edge);
+   check(edge.seen==icon&&edge.seenLeft==-28,"legacy subclass still applies signed icon offset");
+   Canvas nativeWave=new Canvas();AugmentModule.call(edge,SeaWaveView.class,"drawLegacyWave",new Class[]{Canvas.class},nativeWave);
+   check(nativeWave.visiblePaths==2&&nativeWave.bitmapCalls==0,"unknown wave signature keeps native drawing");
+   System.out.println("PASS legacy wave fallback: "+checks+" checks");return;
+ }
  AugmentModule bad=new AugmentModule();bad.failAt=3;AugmentModule.active=bad;
  check(BackGestureIconHook.install(bad,TestBackGestureRuntime.class.getClassLoader())==0&&bad.hooks.isEmpty()&&bad.removed==2,"partial install rollback");
  AugmentModule module=new AugmentModule();AugmentModule.active=module;check(BackGestureIconHook.install(module,TestBackGestureRuntime.class.getClassLoader())==6,"all hooks installed");
  Bitmap a=new Bitmap(),b=new Bitmap();Object settings=state(true,a,b);set("requested",settings);set("ready",settings);
- SeaWaveView left=new SeaWaveView(),right=new SeaWaveView();right.mPosition=1;
+ SeaWaveView left=new SeaWaveView(),right=new SeaWaveView(){};right.mPosition=1;
  for(int i=0;i<5;i++){down(left);draw(left);down(right);draw(right);check(left.seen==a&&right.seen==b,"independent sides");}
  check(left.seenAlpha==90&&right.seenAlpha==90&&left.seenLeft==30&&right.seenLeft==10,"native alpha and inward offsets");
  check(left.mIconPaint.getAlpha()==180&&left.mIconRect.left==20,"paint and rect restored after draw");
+ right.nativeLeft=156;
+ for(int inset:new int[]{0,-1,-28,-110}){
+   Object offset=state(true,a,b,520,inset,300);set("requested",offset);set("ready",offset);
+   down(left);draw(left);down(right);draw(right);
+   check(left.seenLeft==inset&&right.seenLeft==75-inset,"signed inset moves enlarged icon on both edges: "+inset);
+   check(left.mIconRect.left==20&&right.mIconRect.left==156,"OEM bounds restored after outward clipping");
+   check(PreviewFixture.draw(0,a,null,inset).left==inset&&PreviewFixture.draw(1,b,null,inset).left==75-inset,
+         "preview uses the same signed offset as SystemUI");
+ }
+ Object inward=state(true,a,b,520,40,300);set("requested",inward);set("ready",inward);
+ down(left);draw(left);down(right);draw(right);
+ check(left.seenLeft==10&&right.seenLeft==66,"existing positive offsets retain OEM-centered placement at large scales");
+ right.nativeLeft=20;set("requested",settings);set("ready",settings);down(left);down(right);
  check(GestureIcon.mBack!=a&&GestureIcon.mBack!=b,"OEM static bitmap never overwritten");
  check(AugmentModule.call(null,GestureIcon.class,"getIcon",new Class[]{boolean.class},false)==GestureIcon.mBack,"unscoped getIcon stays native");
  left.mIsHover=true;draw(left);check(left.seen==GestureIcon.mSide&&left.seenAlpha==180&&left.seenLeft==20,"hover preserved");left.mIsHover=false;
@@ -145,13 +189,29 @@ files = {
  Object missing=state(true,null,b);set("ready",missing);set("requested",missing);down(left);draw(left);down(right);draw(right);check(left.seen==GestureIcon.mBack&&right.seen==b,"missing left does not break right");
  left.draw=false;Bitmap previous=left.seen;draw(left);check(left.seen==previous,"OEM visibility guard not bypassed");
  // Background pair uses original path computation once, with reversible clipping.
- Object skin=state(true,a,b);Field bg=skin.getClass().getDeclaredField("backgrounds");bg.setAccessible(true);Bitmap wave=new Bitmap();((GestureArtwork[])bg.get(skin))[0]=new GestureArtwork(wave);((GestureArtwork[])bg.get(skin))[1]=new GestureArtwork(wave);
+ Object skin=state(true,a,b,520,-110,300);Field bg=skin.getClass().getDeclaredField("backgrounds");bg.setAccessible(true);Bitmap wave=new Bitmap(348,3432);((GestureArtwork[])bg.get(skin))[0]=new GestureArtwork(wave);((GestureArtwork[])bg.get(skin))[1]=new GestureArtwork(wave);
  set("requested",skin);set("ready",skin);down(left);down(right);
  Canvas lc=new Canvas(),rc=new Canvas();
  AugmentModule.call(left,SeaWaveView.class,"drawWave",new Class[]{Canvas.class},lc);AugmentModule.call(right,SeaWaveView.class,"drawWave",new Class[]{Canvas.class},rc);
  check(lc.seen==wave&&rc.seen==wave&&lc.visiblePaths==0&&rc.visiblePaths==0,"skin replaces pixels without native wave underneath");
  check(lc.left==0&&rc.right==200&&!lc.mirrored&&rc.mirrored,"background follows native bounds and mirrors only on right");
- check(lc.saves==0&&!lc.clipped&&left.waveCalls==1,"native wave executes once and canvas restored");
+ for(int side=0;side<2;side++){
+   Canvas preview=PreviewFixture.draw(side,null,wave,-110);
+   check(Math.abs((preview.right-preview.left)-468f*348/3432)<0.01&&preview.bottom-preview.top==468,
+         "preview preserves the tall original in its 28 by 156 dp slot at 300%");
+   check((side==0?preview.left==0:preview.right==200)&&preview.mirrored==(side==1),"preview anchors and mirrors on physical edge");
+ }
+ for(Canvas c:new Canvas[]{lc,rc}){
+   float width=c.right-c.left,height=c.bottom-c.top;
+   check(Math.abs(width-72)<0.01&&Math.abs(height-width*3432/348)<0.01,"300% mask fits by width with original proportions");
+   check(Math.abs((c.top+c.bottom)/2-200)<0.01,"mask remains centered on moving wave");
+ }
+ Bitmap thin=new Bitmap(10,300);
+ ((GestureArtwork[])bg.get(skin))[0]=new GestureArtwork(thin);
+ Canvas heightFit=new Canvas();AugmentModule.call(left,SeaWaveView.class,"drawWave",new Class[]{Canvas.class},heightFit);
+ check(heightFit.left==0&&heightFit.right==30&&heightFit.top==-250&&heightFit.bottom==650,"height-limited mask uses one factor and stays at edge");
+ ((GestureArtwork[])bg.get(skin))[0]=new GestureArtwork(wave);
+ check(lc.saves==0&&!lc.clipped&&left.waveCalls==2,"native wave executes once per draw and canvas restored");
  left.mScale=.5f;Canvas fade=new Canvas();AugmentModule.call(left,SeaWaveView.class,"drawWave",new Class[]{Canvas.class},fade);check(fade.alpha==128,"background follows gesture progress");left.mScale=1;
  // The same gesture must keep its skin when OEM hover opens the shortcut sidebar.
  left.draw=true;
@@ -197,13 +257,17 @@ files = {
  }
  }''',
 }
-def run(overrides=None, expect_assertion=False):
+def run(overrides=None, expect_assertion=False, legacy_wave=False):
     inputs=dict(files)
+    if legacy_wave:
+        wave='com/zte/feature/fullscreen_gesture/SeaWaveView.java'
+        inputs[wave]=inputs[wave].replace('void drawWave(Canvas canvas)', 'void drawLegacyWave(Canvas canvas)')
     # The drawing regression keeps its original scope. The real diagnostic adapter is
     # exercised separately by test-back-gesture-probe.py; it must not replace draw hooks here.
     inputs['ls/augment/com/hook/BackGestureProbeHook.java']='''package ls.augment.com.hook;
 final class BackGestureProbeHook{static void install(AugmentModule m,ClassLoader l){}static void attach(android.content.Context c){}static void iconReturned(boolean custom){}}'''
-    for name in ('BackGestureIconPolicy.java', 'BackGestureRuntimeObservation.java', 'hook/BackGestureIconHook.java'):
+    for name in ('BackGestureIconPolicy.java', 'BackGestureMask.java', 'BackGesturePreview.java',
+                 'BackGestureRuntimeObservation.java', 'hook/BackGestureIconHook.java'):
         inputs['ls/augment/com/' + name] = (overrides or {}).get(name, (SRC / name).read_text(encoding='utf-8'))
     with tempfile.TemporaryDirectory(prefix='lsa-gesture-') as temp:
         sources=[]
@@ -213,7 +277,8 @@ final class BackGestureProbeHook{static void install(AugmentModule m,ClassLoader
             path.write_text(source,encoding='utf-8')
             sources.append(str(path))
         subprocess.run(['javac','-encoding','UTF-8','-d',temp,*sources],check=True)
-        result=subprocess.run(['java','-cp',temp,'ls.augment.com.hook.TestBackGestureRuntime'],capture_output=True,text=True,encoding='utf-8',timeout=20)
+        args=['legacy'] if legacy_wave else []
+        result=subprocess.run(['java','-cp',temp,'ls.augment.com.hook.TestBackGestureRuntime',*args],capture_output=True,text=True,encoding='utf-8',timeout=20)
         if expect_assertion:
             assert result.returncode and 'AssertionError' in result.stderr, result.stdout+result.stderr
             return result.stderr.splitlines()[0]
@@ -224,3 +289,4 @@ final class BackGestureProbeHook{static void install(AugmentModule m,ClassLoader
 
 if __name__ == '__main__':
     run()
+    run(legacy_wave=True)

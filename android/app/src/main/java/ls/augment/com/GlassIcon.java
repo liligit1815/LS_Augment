@@ -9,13 +9,23 @@ import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 
 /** Small, consistent outline icons. Drawn as vectors at the device's own density. */
-final class GlassIcon extends Drawable {
+public final class GlassIcon extends Drawable {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final String kind;
-    GlassIcon(String kind, int color) {
+    private final boolean islandDirection;
+    public GlassIcon(String kind, int color) {
+        this(kind, color, false);
+    }
+    private GlassIcon(String kind, int color, boolean islandDirection) {
+        this.islandDirection = islandDirection;
         this.kind = kind; paint.setColor(color); paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1.7f); paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND);
     }
+    /** The navigation glyph is foreground artwork on Duo's black island surface. */
+    public static GlassIcon islandDirection(String kind) {
+        return new GlassIcon(kind, IslandVisualSpec.PRIMARY, true);
+    }
+    public GlassIcon copyDirection() { return islandDirection(kind); }
     @Override public void draw(Canvas canvas) {
         Rect b = getBounds(); canvas.save(); canvas.translate(b.left, b.top);
         canvas.scale(b.width()/24f, b.height()/24f);
@@ -104,6 +114,8 @@ final class GlassIcon extends Drawable {
         for(int i=2;i<points.length;i+=2)path.lineTo(points[i],points[i+1]); canvas.drawPath(path,paint);
     }
     @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); invalidateSelf(); }
-    @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); invalidateSelf(); }
+    @Override public void setColorFilter(ColorFilter filter) {
+        if (!islandDirection) { paint.setColorFilter(filter); invalidateSelf(); }
+    }
     @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
 }

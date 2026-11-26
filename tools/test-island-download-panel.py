@@ -92,6 +92,12 @@ check(content.desiredHeight(300)==88,"short content has a readable minimum witho
 FrameLayout.LayoutParams bounds=(FrameLayout.LayoutParams)panel.params;check(bounds.width==-1&&bounds.height==-1,"content respects native panel bounds");
 IslandDownloadPolicy<StatusBarNotification> policy=new IslandDownloadPolicy<>();
 StatusBarNotification n=new StatusBarNotification("task",1,12);n.notification.extras.put("title","Large filename");n.notification.extras.put("text","source text");
+StatusBarNotification wallet=new StatusBarNotification("com.eg.android.AlipayGphone",1,14);
+check("支付宝".equals(DuoCompactText.messageSummary(wallet.notification,"支付宝")),"empty source displays only the app name");
+wallet.notification.extras.put("lines",new CharSequence[]{"通知摘要"});
+check(DuoCompactText.messageSummary(wallet.notification,"支付宝").contains("通知摘要"),"inbox-only source has a visible compact summary");
+wallet.notification.extras.put("bigText","交易通知");
+check(DuoCompactText.messageSummary(wallet.notification,"支付宝").contains("交易通知"),"expanded text is available to the compact notification");
 PendingIntent pause=new PendingIntent(),open=new PendingIntent();n.notification.contentIntent=open;n.notification.actions=new Notification.Action[]{new Notification.Action("鏆傚仠",pause)};
 policy.update("task","channel",1,1,true,false,12,100,n);var first=policy.get("task");
 List<PendingIntent> commands=new ArrayList<>();List<Long> revisions=new ArrayList<>();

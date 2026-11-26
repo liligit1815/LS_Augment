@@ -474,6 +474,33 @@ final class NativeIslandHost {
 
     void nativeForegroundChanged(){if(nativeScenes!=null)nativeScenes.foregroundChanged();if(musicRecovery!=null)musicRecovery.request();}
     boolean managesNativeScenes(){return nativeSelected&&nativeOwner==this;}
+    private static final String[] ONGOING_CHIPS={"ongoing_call_chip","ongoing_activity_chip_primary","ongoing_activity_chip_secondary"};
+    static boolean containsStatusBarTouch(View bar,float screenX,float screenY){
+        NativeIslandHost host=nativeOwner!=null?nativeOwner:active;
+        View view=host!=null?host.container:null;
+        if(nativeOwner!=null){
+            Object manager=field(field(nativeFeature,"mDynamicIslandManager"),"mPermanentIslandManager");
+            try{
+                Object card=call(manager,"getPermanentIsland");
+                view=card instanceof View?(View)card:null;
+            }catch(ReflectiveOperationException | RuntimeException unavailable){view=null;}
+        }
+        if(containsPoint(view,screenX,screenY))return true;
+        // A rejected island card hands the call back to the ordinary status-bar chip.
+        for(String name:ONGOING_CHIPS){
+            int id=bar.getResources().getIdentifier(name,"id","com.android.systemui");
+            if(id!=0 && containsPoint(bar.findViewById(id),screenX,screenY))return true;
+        }
+        return false;
+    }
+    private static boolean containsPoint(View view,float screenX,float screenY){
+        if(view==null || !view.isShown() || view.getAlpha()<=0f)return false;
+        android.graphics.Rect visible=new android.graphics.Rect();
+        if(!view.getLocalVisibleRect(visible))return false;
+        int[] origin=new int[2];view.getLocationOnScreen(origin);
+        visible.offset(origin[0],origin[1]);
+        return visible.contains((int)screenX,(int)screenY);
+    }
 
     // Measure the host's actual system inset resource; the existing missing-ID fallback is required across OEM layouts.
     // Names belong to runtime OEM/module packages, not this APK's compile-time resources; preserve missing-resource fallback.
@@ -598,13 +625,16 @@ final class NativeIslandHost {
     boolean showNotice(android.service.notification.StatusBarNotification source,String title,String subtitle,String app,Drawable icon,
             java.util.function.BiConsumer<android.service.notification.StatusBarNotification,android.app.PendingIntent> action){
         if(managesNativeScenes())return notificationCards!=null&&notificationCards.showNotice(source,icon,app,action);
-        if(!show(IslandActivityPolicy.NOTICE,title,subtitle,DuoCompactText.senderOrTitle(source.getNotification(),app),IslandNotificationArtwork.resolve(context,source,"notifications",false,icon),false,0,null,source.getUserId()))return false;
+        if(!show(IslandActivityPolicy.NOTICE,title,subtitle,DuoCompactText.messageSummary(source.getNotification(),app),IslandNotificationArtwork.resolve(context,source,"notifications",false,icon),false,0,null,source.getUserId()))return false;
         try{
             if(noticeContent==null)noticeContent=new DuoDownloadPanel(noticePanel);
             noticeContent.bindNotice(source,icon,app,action);
             applyAppearance();
         }catch(Exception unavailable){report("notice_controls_unavailable:"+cause(unavailable));}
         gestureSource(source,"notifications");
+        Object revision=gestureRevision;
+        DuoNotificationCards.noticeLabelEvidence(source,sceneField(notice,"mDisplayText"),"duo",
+                ()->current==notice && current!=null && revision==gestureRevision);
         return true;
     }
     private void panel(View view,String title,String subtitle,Drawable icon)throws Exception{
@@ -664,9 +694,12 @@ final class NativeIslandHost {
                 }
                 if(current==notice||current==download){
                     Object value=sceneField(current,"mDisplayText");if(value instanceof TextView){TextView text=(TextView)value;
+                        text.setVisibility(View.VISIBLE);text.setAlpha(1f);
                         text.setTextColor(android.graphics.Color.WHITE);text.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                        android.widget.FrameLayout.LayoutParams p=(android.widget.FrameLayout.LayoutParams)text.getLayoutParams();
-                        p.width=Math.max(dp(24),width-dp(48));p.setMarginStart(dp(30));p.gravity=android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL;text.setLayoutParams(p);}
+                        if(text.getLayoutParams() instanceof android.widget.FrameLayout.LayoutParams){
+                            android.widget.FrameLayout.LayoutParams p=(android.widget.FrameLayout.LayoutParams)text.getLayoutParams();
+                            p.width=Math.max(dp(24),width-dp(48));p.setMarginStart(dp(30));p.gravity=android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL;text.setLayoutParams(p);
+                        }}
                 }
             }
             if(!backgrounds.containsKey(container))backgrounds.put(container,container.getBackground());

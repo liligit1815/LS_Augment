@@ -34,7 +34,8 @@ final class AtomicWorkbenchAmapHook {
     //noinspection StaticFieldLeak
     private static Notice notice;
     private static RouteLease routeLease;
-    private static long lastPublished, generation;
+    private static long lastPublished, generation = SystemClock.elapsedRealtime();
+    private static int visibleDisplay = -1;
 
     private static final class Frame {
         final String title, content, source;
@@ -308,6 +309,13 @@ final class AtomicWorkbenchAmapHook {
             } catch (ReflectiveOperationException | LinkageError missing) { }
             synchronized (LOCK) { baseCapability = sources > 0 ? "waiting" : "unsupported"; capability = baseCapability; }
             installed = true;
+            AmapRoutePageVisibility.install(module, loader, display -> {
+                synchronized (LOCK) {
+                    if (visibleDisplay == display) return;
+                    visibleDisplay = display;
+                    schedule();
+                }
+            });
             module.logFeatureInfo("ATOMIC_AMAP_BRIDGE sources=" + sources + ";contract=1");
         } catch (Throwable failure) {
             // Exception messages can contain map JSON, route text or destinations.
@@ -374,6 +382,11 @@ final class AtomicWorkbenchAmapHook {
             if (!pageActive()) { frame = null; capability = baseCapability; }
         }
         notice = next;
+        Bundle extras = next.original.extras;
+        if (frame != null && extras != null && AtomicWorkbenchAmapData.replanning(
+                extras.getCharSequence(Notification.EXTRA_TITLE, "") + " " +
+                extras.getCharSequence(Notification.EXTRA_BIG_TEXT, extras.getCharSequence(Notification.EXTRA_TEXT, ""))))
+            clear("waiting", currentSession());
     }
 
     private static boolean sameKey(Notice current, String tag, int id) {
@@ -451,6 +464,10 @@ final class AtomicWorkbenchAmapHook {
     private static void publish(Frame next, long session) {
         synchronized (LOCK) {
             if (session < 0 || currentSession() != session || "ended".equals(capability)) return;
+            if (AtomicWorkbenchAmapData.replanning(next.title + " " + next.content)) {
+                clear("waiting", session);
+                return;
+            }
             if (!enabled()) { frame = null; capability = baseCapability; schedule(); return; }
             if (next.title.isEmpty() && next.content.isEmpty() && next.metrics == null) { clear("waiting", session); return; }
             if (!"structured".equals(next.source) && frame != null && "structured".equals(frame.source)
@@ -486,7 +503,10 @@ final class AtomicWorkbenchAmapHook {
         if (result.extras == null) result.extras = new Bundle();
         for (String key : new String[]{AtomicWorkbenchAmapData.VERSION, AtomicWorkbenchAmapData.STATUS,
                 AtomicWorkbenchAmapData.TITLE, AtomicWorkbenchAmapData.CONTENT, AtomicWorkbenchAmapData.UPDATED,
-                AtomicWorkbenchAmapData.SOURCE,AtomicWorkbenchAmapData.NOTIFICATION_METRICS}) result.extras.remove(key);
+                AtomicWorkbenchAmapData.SOURCE,AtomicWorkbenchAmapData.NOTIFICATION_METRICS,
+                AtomicWorkbenchAmapData.VISIBLE_DISPLAY,AtomicWorkbenchAmapData.SESSION,
+                AtomicWorkbenchAmapData.LAST_GUIDANCE, AtomicWorkbenchAmapData.LAST_MANEUVER,
+                AtomicWorkbenchAmapData.LAST_STEP}) result.extras.remove(key);
         return result;
     }
 
@@ -496,6 +516,8 @@ final class AtomicWorkbenchAmapHook {
         boolean fresh = frame != null && AtomicWorkbenchAmapData.fresh(SystemClock.elapsedRealtime(), frame.elapsed, "spoken".equals(frame.source));
         Bundle extras = result.extras;
         extras.putInt(AtomicWorkbenchAmapData.VERSION, AtomicWorkbenchAmapData.CONTRACT);
+        extras.putInt(AtomicWorkbenchAmapData.VISIBLE_DISPLAY, visibleDisplay);
+        extras.putLong(AtomicWorkbenchAmapData.SESSION, currentSession());
         extras.putString(AtomicWorkbenchAmapData.STATUS, fresh ? "active" : frame != null ? "stale" : capability);
         if (fresh) {
             extras.putString(AtomicWorkbenchAmapData.TITLE, frame.title);
@@ -503,6 +525,13 @@ final class AtomicWorkbenchAmapHook {
             extras.putLong(AtomicWorkbenchAmapData.UPDATED, frame.elapsed);
             extras.putString(AtomicWorkbenchAmapData.SOURCE, frame.source);
             if(frame.metrics!=null)extras.putBundle(AtomicWorkbenchAmapData.NOTIFICATION_METRICS,new Bundle(frame.metrics));
+        } else if (frame != null && currentSession() > 0) {
+            if (frame.metrics != null) {
+                extras.putInt(AtomicWorkbenchAmapData.LAST_MANEUVER, frame.metrics.getInt("curManeuverID", -1));
+                Bundle step = AtomicWorkbenchAmapData.lastStep(frame.metrics);
+                if (step != null) extras.putBundle(AtomicWorkbenchAmapData.LAST_STEP, step);
+            } else extras.putString(AtomicWorkbenchAmapData.LAST_GUIDANCE,
+                    AtomicWorkbenchAmapData.text((frame.title + " " + frame.content).trim()));
         }
         return result;
     }

@@ -84,12 +84,26 @@ final class WorkspaceMainBounds {
         dimensions(resolved,new Rect(0,0,layout.width,layout.mainLogicalHeight));
         // Home grids often keep a fixed row count. Preserve their native vertical
         // dp budget within the shorter task so icons/widgets remain usable.
-        if((Integer)call(task,"getActivityType")==2 && parent.densityDpi>0)
+        if((Integer)call(task,"getActivityType")==2 && parent.densityDpi>0 && homeHandlesDensity(task))
             resolved.densityDpi=Math.max(1,Math.round(parent.densityDpi*layout.mainLogicalHeight/(float)logical.height()));
         recompute.invoke(task,resolved,parent);
     }
+    private static boolean homeHandlesDensity(Object task){
+        // A density change can relaunch HOME and discard its surface during the zoom.
+        // Only compensate grid density when the running launcher handles that change itself.
+        try{
+            Object activity=call(task,"topRunningActivity");
+            if(activity==null)return false;
+            Object info=field(activity,"info");
+            return info instanceof android.content.pm.ActivityInfo
+                    && (((android.content.pm.ActivityInfo)info).configChanges & android.content.pm.ActivityInfo.CONFIG_DENSITY)!=0;
+        }catch(RuntimeException unavailable){return false;}
+    }
     static void use(WorkspaceLayout target){
-        if(target!=null && !available)throw new IllegalStateException("当前系统缺少主工作区原生重排能力");
+        // Exit zoom calls this before its first frame. refresh() only reflows an eligible
+        // focused task; clear() also returns the focused task to its parent configuration.
+        if(target==null){clear();return;}
+        if(!available)throw new IllegalStateException("当前系统缺少主工作区原生重排能力");
         layout=target;refresh();
     }
     static void refresh(){

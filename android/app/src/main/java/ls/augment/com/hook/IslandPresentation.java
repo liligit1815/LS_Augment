@@ -18,19 +18,9 @@ final class IslandPresentation {
         int scoped=rules.mode(IslandEnvironmentRules.key('C',user,scene,pkg,channel));
         if(scoped==0)scoped=rules.mode(IslandEnvironmentRules.key('A',user,scene,pkg,""));
         if(scoped!=0)return scoped;if(sourceMode!=0)return sourceMode;
-        String foreground="";int foregroundUser=-1;
+        String foreground="";
         if(!rules.packages('F',user).isEmpty()&&rules.mode(IslandEnvironmentRules.key('X',user,"*",pkg,""))==0){
-            try{
-                if(root==null||root.getDisplay()==null)throw new IllegalStateException("display");
-                int display=root.getDisplay().getDisplayId();
-                Object service=Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
-                Object tasks=call(service,"getTasks",1,false,false,display);
-                if(!(tasks instanceof List)||((List<?>)tasks).isEmpty())throw new IllegalStateException("focused_task");
-                Object task=((List<?>)tasks).get(0),component=field(task,"topActivity"),taskDisplay=field(task,"displayId"),owner=field(task,"userId");
-                if(!(component instanceof ComponentName)||!(taskDisplay instanceof Integer)||!(owner instanceof Integer)||(Integer)taskDisplay!=display)
-                    throw new IllegalStateException("focused_task_identity");
-                foreground=((ComponentName)component).getPackageName();foregroundUser=(Integer)owner;
-            }catch(Exception missing){FeatureRuntimeLog.state("ISLAND_PRESENTATION","foreground",missing.getClass().getSimpleName());}
+            foreground=focusedPackage(root,user);
         }
         boolean dnd=false,fullscreen=false;
         if(rules.mode(IslandEnvironmentRules.key('D',user,"*","",""))!=0)try{
@@ -41,8 +31,23 @@ final class IslandPresentation {
         if(rules.mode(IslandEnvironmentRules.key('U',user,"*","",""))!=0&&root!=null){
             WindowInsets insets=root.getRootWindowInsets();fullscreen=insets!=null&&!insets.isVisible(WindowInsets.Type.statusBars());
         }
-        return rules.resolve(user,scene,pkg,channel,0,new IslandEnvironmentRules.Environment(foreground,foregroundUser,dnd,fullscreen,
+        return rules.resolve(user,scene,pkg,channel,0,new IslandEnvironmentRules.Environment(foreground,user,dnd,fullscreen,
                 context.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE));
+    }
+    static String focusedPackage(View root, int user) {
+        if (root == null || root.getDisplay() == null) return "";
+        try {
+            int display = root.getDisplay().getDisplayId();
+            Object service = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+            Object tasks = call(service, "getTasks", 1, false, false, display);
+            if (!(tasks instanceof List) || ((List<?>)tasks).isEmpty()) return "";
+            Object task = ((List<?>)tasks).get(0), component = field(task, "topActivity");
+            if (component instanceof ComponentName && Integer.valueOf(display).equals(field(task, "displayId"))
+                    && Integer.valueOf(user).equals(field(task, "userId"))) return ((ComponentName)component).getPackageName();
+        } catch (Exception missing) {
+            FeatureRuntimeLog.state("ISLAND_PRESENTATION", "foreground", missing.getClass().getSimpleName());
+        }
+        return "";
     }
     private IslandPresentation(){}
 }

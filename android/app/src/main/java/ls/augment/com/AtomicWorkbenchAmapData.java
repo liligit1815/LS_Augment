@@ -14,6 +14,9 @@ public final class AtomicWorkbenchAmapData {
     public static final String VERSION = PREFIX + "version", STATUS = PREFIX + "status";
     public static final String TITLE = PREFIX + "title", CONTENT = PREFIX + "content", UPDATED = PREFIX + "elapsed";
     public static final String SOURCE = PREFIX + "source";
+    public static final String VISIBLE_DISPLAY = PREFIX + "visible_display", SESSION = PREFIX + "session";
+    public static final String LAST_GUIDANCE = PREFIX + "last_guidance", LAST_MANEUVER = PREFIX + "last_maneuver";
+    public static final String LAST_STEP = PREFIX + "last_step";
     public static final String METRICS = "metrics";
     public static final String NOTIFICATION_METRICS = PREFIX + "metrics";
     private static final Set<String> METRIC_KEYS = new HashSet<>(Arrays.asList("eventType", "curManeuverID",
@@ -53,6 +56,17 @@ public final class AtomicWorkbenchAmapData {
 
     public static boolean hasStructuredGuidance(Bundle raw) { return structured(raw) != null; }
 
+    /** Only the last confirmed junction can be cited after the live measurements expire. */
+    public static Bundle lastStep(Bundle metrics) {
+        Bundle step = structured(metrics);
+        if (step == null || !step.containsKey("curManeuverID")) return null;
+        step.remove("eventType");
+        step.remove("speed");
+        step.remove("routeRemainTime");
+        step.remove("routeRemainDist");
+        return step;
+    }
+
     private static double number(Object raw) {
         if (!(raw instanceof Number)) return -1d;
         double value = ((Number) raw).doubleValue();
@@ -88,8 +102,16 @@ public final class AtomicWorkbenchAmapData {
                 || value.contains("已到达目的地") || value.contains("导航已停止")) return false;
         return value.contains("左转") || value.contains("右转") || value.contains("直行") || value.contains("掉头")
                 || value.contains("靠左") || value.contains("靠右") || value.contains("驶出") || value.contains("进入环岛")
+                || value.contains("向左前方") || value.contains("向右前方") || value.contains("向左后方")
+                || value.contains("向右后方") || value.contains("向左并线") || value.contains("向右并线")
                 || value.contains("turn left") || value.contains("turn right") || value.contains("continue straight")
                 || value.matches("(?s).*\\d+(?:\\.\\d+)?\\s*(?:公里|米|km\\b|m\\b|分钟|小时|minutes?\\b|mins?\\b).*")
                 || !value.contains("安全") && !value.contains("注意") && value.matches("(?s).*[\\p{L}\\d·]{2,24}(?:大道|公路|高速|街|路)(?![线况网口段面标灯]).*");
+    }
+
+    public static boolean replanning(String raw) {
+        String words = text(raw);
+        return words.contains("重新规划") || words.contains("正在规划") || words.contains("规划路线")
+                || words.contains("重新算路") || words.contains("算路中");
     }
 }

@@ -1,6 +1,9 @@
 package ls.augment.com;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.*;
@@ -44,6 +47,17 @@ final class FullBrightnessControl {
                 new ContentObserver(worker) { @Override public void onChange(boolean self) {
                     if (!enabled()) release(true); else requestProbe(true);
                 }});
+        IntentFilter display = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        display.addAction(Intent.ACTION_SCREEN_OFF);
+        this.context.registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context ignored, Intent intent) {
+                // Re-read the current power state in apply(), including for rapid off/on pairs.
+                if (selected >= 0) {
+                    worker.removeCallbacks(tick);
+                    worker.post(tick);
+                }
+            }
+        }, display, null, worker, Context.RECEIVER_NOT_EXPORTED);
         requestProbe(true);
     }
     static synchronized FullBrightnessControl get(Context context) {
@@ -195,9 +209,15 @@ final class FullBrightnessControl {
         int position = selected;
         if (position < 0) return;
         PowerManager power = context.getSystemService(PowerManager.class);
-        if (!enabled() || automatic() || power == null || !power.isInteractive()
+        if (!enabled() || automatic() || power == null
                 || power.isPowerSaveMode() || power.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_MODERATE) {
             release(power != null && power.isInteractive()); return;
+        }
+        if (!power.isInteractive()) {
+            // The display owns the backlight while asleep. Keep the manual target for SCREEN_ON.
+            applied = -1;
+            settleGeneration = -1;
+            return;
         }
         if (!BrightnessRange.extended(position)) {
             if (applied > 0) restoreNative();

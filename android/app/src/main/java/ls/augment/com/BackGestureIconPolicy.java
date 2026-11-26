@@ -53,10 +53,14 @@ public final class BackGestureIconPolicy {
         float baseWidth=Math.max(1,right-left),baseHeight=Math.max(1,bottom-top);
         float factor=Math.min(side.scale/100f,Math.min(viewWidth/baseWidth,viewHeight/baseHeight));
         float width=Math.max(1,baseWidth*factor),height=Math.max(1,baseHeight*factor);
-        float x=(left+right)/2 + side.inset*density*(position==0?1:-1);
         float y=(top+bottom)/2 + side.offsetY*density;
         int w=Math.max(1,Math.round(width)),h=Math.max(1,Math.round(height));
-        output[0]=Math.max(0,Math.min(viewWidth-w,Math.round(x-w/2f)));
+        int direction=position==0?1:-1;
+        float insetPx=side.inset*density;
+        float centerX=(left+right)/2f+direction*Math.max(0f,insetPx);
+        output[0]=Math.max(0,Math.min(viewWidth-w,Math.round(centerX-w/2f)));
+        // Outward offsets start at the visible zero position and may cross the physical edge.
+        if(insetPx<0)output[0]-=direction*Math.round(-insetPx);
         output[1]=Math.max(0,Math.min(viewHeight-h,Math.round(y-h/2f)));
         output[2]=output[0]+w;output[3]=output[1]+h;
     }

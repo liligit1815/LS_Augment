@@ -17,12 +17,13 @@ public class SlotFrameCases {
     static class Queue {ArrayDeque<Runnable> now=new ArrayDeque<>(),later=new ArrayDeque<>();void post(Runnable r){now.add(r);}void postDelayed(Runnable r,long ms){later.add(r);}void drain(){while(!now.isEmpty())now.remove().run();}}
     static class Panel {boolean attached=true,hardware=true;int x=800,y=320,width=280,invalidations;ArrayDeque<Runnable> frames=new ArrayDeque<>();
         boolean isAttachedToWindow(){return attached;}boolean isHardwareAccelerated(){return hardware;}Panel getViewTreeObserver(){return this;}
-        void registerFrameCommitCallback(Runnable r){frames.add(r);}void invalidate(){invalidations++;}void getLocationOnScreen(int[] at){at[0]=x;at[1]=y;}int getWidth(){return width;}}
+        void registerFrameCommitCallback(Runnable r){frames.add(r);}void invalidate(){invalidations++;}void postInvalidateOnAnimation(){invalidate();}
+        void getLocationOnScreen(int[] at){at[0]=x;at[1]=y;}int getWidth(){return width;}int getHeight(){return 720;}}
     static class Geometry {int sideX=800,top=320;}
     static class Bundle {}
     static class Input {int releases;void release(Runnable r){releases++;r.run();}}
     final Queue main=new Queue();final Panel panel=new Panel();final Geometry geometry=new Geometry();final Input input=new Input();final OperationFence fence=new OperationFence();
-    boolean closing,closed;long slotFrameGeneration;int pendingNativeSlot=0,landingSlot=-1,previewWidth=280,slotsShown,completions,stagesClosed,resumes,logs;String failure;Consumer<Bundle> reply;
+    boolean closing,closed;long slotFrameGeneration;int pendingNativeSlot=0,landingSlot=-1,previewWidth=280,previewHeight=720,slotsShown,completions,stagesClosed,resumes,logs;String failure;Consumer<Bundle> reply;
     void showSlots(){slotsShown++;}void fail(String s){failure=s;closing=true;fence.close();}void clearDrag(){}void closeFlipStage(){stagesClosed++;landingSlot=-1;}void log(String s){logs++;}void resumeNext(){resumes++;}
     void releaseStepInput(Runnable done){input.release(done);}
     void rpc(String action,Bundle args,Consumer<Bundle> done){check(action.equals("replay"),"shared final native replay");reply=done;}
@@ -40,6 +41,10 @@ public class SlotFrameCases {
             h=new SlotFrameCases();final SlotFrameCases active=h;h.commitSlotFrame(()->active.completions++);h.main.drain();
             switch(kind){case 0:h.closing=true;break;case 1:h.closed=true;break;case 2:h.slotFrameGeneration++;break;case 3:h.panel.x++;break;case 4:h.panel.width++;break;}
             h.painted();check(h.completions==0,"stale/wrong frame rejected "+kind);
+            if(kind>=3){
+                h.panel.x=h.geometry.sideX;h.panel.width=h.previewWidth;h.painted();
+                check(h.completions==1&&h.failure==null,"delayed WM position/width accepted only after another committed frame");
+            }
         }
         h=new SlotFrameCases();final SlotFrameCases timed=h;h.commitSlotFrame(()->timed.completions++);h.main.drain();h.main.later.remove().run();h.painted();
         check(h.failure!=null && h.completions==0,"late draw after timeout cannot release guard");

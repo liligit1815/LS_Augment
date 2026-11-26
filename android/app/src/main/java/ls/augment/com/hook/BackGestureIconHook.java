@@ -27,6 +27,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 import ls.augment.com.BackGestureIconPolicy;
+import ls.augment.com.BackGestureMask;
 import ls.augment.com.GestureArtwork;
 import ls.augment.com.ConfigSnapshot;
 import ls.augment.com.BackGestureRuntimeObservation;
@@ -300,13 +301,8 @@ final class BackGestureIconHook {
                 finally{canvas.restoreToCount(save);}
                 return;
             }
-            float width=rect.width()*factor,height=rect.height()*factor,cy=rect.centerY();
-            if(side==0)rect.right=rect.left+width;else rect.left=rect.right-width;
-            rect.top=cy-height/2;rect.bottom=cy+height/2;
             paint.setAlpha(Math.round(255*Math.min(1,scale)));
-            int save=canvas.save();
-            try{if(side==1)canvas.scale(-1,1,rect.centerX(),rect.centerY());canvas.drawBitmap(artwork.frame(),null,rect,paint);}
-            finally{canvas.restoreToCount(save);}
+            BackGestureMask.draw(canvas,artwork.frame(),rect,factor,side,paint);
         }
         void drawNative(Canvas canvas){canvas.drawPath(path,originalFill);canvas.drawPath(line,originalLine);}
     }

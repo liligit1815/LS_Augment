@@ -13,6 +13,7 @@ final class DuoCompactText {
     private static final Pattern STATUS = Pattern.compile("(?i)(?:正在下载|下载中|下载|downloading|download|\\d{1,3}\\s*%)");
     private final TextView label;
     private String summary="", metric="";
+    private boolean navigation;
 
     DuoCompactText(TextView label) {
         this.label=label;
@@ -23,10 +24,23 @@ final class DuoCompactText {
         label.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol)render();});
     }
     void bind(String summary,String metric) {
-        this.summary=summary;this.metric=metric;
+        this.summary=summary==null?"":summary;this.metric=metric==null?"":metric;
         render();
     }
-    float naturalWidth() { return label.getPaint().measureText(summary+(metric.isEmpty()?"":"  "+metric)); }
+    void navigation(boolean value) {
+        if (value == navigation) return;
+        navigation = value;
+        label.setEllipsize(value ? TextUtils.TruncateAt.MIDDLE : TextUtils.TruncateAt.MARQUEE);
+        label.setSelected(!value);
+        if (value) label.scrollTo(0, 0);
+    }
+    float naturalWidth() {
+        float width = label.getPaint().measureText(summary+(metric.isEmpty()?"":"  "+metric));
+        // The ordinary icon slot has native insets outside the label's own margins.
+        if (navigation) width += 12 * label.getResources().getDisplayMetrics().density
+                + label.getCompoundPaddingLeft() + label.getCompoundPaddingRight();
+        return width;
+    }
     private void render() {
         String text=summary;
         if(!metric.isEmpty()){
@@ -75,9 +89,11 @@ final class DuoCompactText {
     }
     static String messageSummary(Notification n,String app) {
         String sender=senderOrTitle(n,app),body=line(messageBody(n));
-        if(body.isEmpty())body=line(n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
-        if(body.isEmpty())body=line(n.extras.getCharSequence(Notification.EXTRA_TEXT));
-        if(body.isEmpty())body=line(IslandNotificationText.read("",n).compact());
+        if(body.isEmpty()){
+            ls.augment.com.IslandNotificationContent data=IslandNotificationText.read("",n);
+            body=line(data.bigtext.isEmpty()?data.compact():data.bigtext);
+        }
+        if(sender==null||sender.isBlank())return body;
         return body.isEmpty()||body.equals(sender)?sender:sender+"  ·  "+body;
     }
     private static String line(CharSequence text) {

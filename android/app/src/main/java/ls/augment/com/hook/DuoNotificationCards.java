@@ -224,7 +224,7 @@ final class DuoNotificationCards {
         if (!fullscreen) DuoPanelShape.attach(expanded,field(manager,"mDynamicIslandRoot"));
         View small=inflate("app_island_layout"),large=inflate("app_island_panel_layout");
         call(small,"initAppIsland","ls.augment.com","","",null,null,"",null,"");
-        if (progress) prepareCompactLabel(small);
+        if(progress || field(small,"mDisplayText") instanceof TextView)prepareCompactLabel(small);
         call(large,"initPanelIsland","ls.augment.com","");
         // New flags grant visibility over fullscreen apps/on keyguard, not the host layout.
         // Supplemental notifications retain the previous native restrictions.
@@ -281,7 +281,10 @@ final class DuoNotificationCards {
         if(closed)return false;
         gesture=null;gestureRevision=null;
         try{
-            create(false);call(compact,"setDisplayText",label);image(compact,"mDisplayIcon",icon);mini.setImageDrawable(icon);
+            create(false);
+            String summary=label==null||label.isBlank()?title:label;
+            if(compactText!=null)compactText.bind(summary,"");else call(compact,"setDisplayText",summary);
+            image(compact,"mDisplayIcon",icon);mini.setImageDrawable(icon);
             text(content,"mDisplayText",title);text(content,"mDisplaySecondText",subtitle);image(content,"mDisplayIcon",icon);
             Object badge=field(content,"mDisplaySmallIcon");if(badge instanceof View)((View)badge).setVisibility(View.GONE);
             publish();return true;
@@ -291,10 +294,23 @@ final class DuoNotificationCards {
         if(closed)return false;
         try{
             IslandContentPresentation display=IslandContentPresentation.event(context,event);
-            create(true);compactText.bind(display.compact,IslandContentPresentation.compactMetric(event.compact,display.compact,event.progress));image(compact,"mDisplayIcon",event.icon);mini.setImageDrawable(event.icon);
+            create(true);
+            boolean navigation = "navigation".equals(event.scene);
+            compactText.navigation(navigation);
+            compactText.bind(display.compact,IslandContentPresentation.compactMetric(event.compact,display.compact,event.progress));
+            if (navigation && event.icon instanceof ls.augment.com.GlassIcon && event.contentFields.containsKey("road")) {
+                Object image = field(compact, "mDisplayIcon");
+                if (image instanceof ImageView) bindDirection((ImageView) image, event.icon);
+                bindDirection(mini, ((ls.augment.com.GlassIcon) event.icon).copyDirection());
+            } else {
+                image(compact,"mDisplayIcon",event.icon);
+                mini.setImageDrawable(event.icon);
+            }
             download.bindEvent(event,dispatch);
             gestureSource(event.notification,event.scene);
-            compact.setContentDescription(display.title+"，"+display.compact);content.setContentDescription(display.title+"，"+display.detail);
+            String summary = "navigation".equals(event.scene) ? display.title : display.title+"，"+display.compact;
+            compact.setContentDescription(summary);mini.setContentDescription(summary);
+            content.setContentDescription(display.detail.isEmpty()?display.title:display.title+"，"+display.detail);
             publish();return true;
         }catch(Exception failure){failed(failure);return false;}
     }
@@ -319,8 +335,26 @@ final class DuoNotificationCards {
             IslandContentPresentation display=IslandContentPresentation.source(context,source,app,"notifications",original,"","","","");
             create(true);compactText.bind(display.compact,IslandContentPresentation.compactMetric(original,display.compact,IslandNotificationText.progress(source.getNotification())));
             Drawable selectedIcon=IslandNotificationArtwork.resolve(context,source,"notifications",false,icon);image(compact,"mDisplayIcon",selectedIcon);mini.setImageDrawable(selectedIcon);
-            download.bindNotice(source,icon,app,action);gestureSource(source,"notifications");publish();return true;
+            download.bindNotice(source,icon,app,action);gestureSource(source,"notifications");publish();
+            Object revision=gestureRevision;
+            noticeLabelEvidence(source,field(compact,"mDisplayText"),"supplemental",
+                    ()->!closed && (!fullscreen || published) && revision==gestureRevision);
+            return true;
         }catch(Exception failure){failed(failure);return false;}
+    }
+    static void noticeLabelEvidence(StatusBarNotification source,Object value,String route,java.util.function.BooleanSupplier current){
+        if(!(value instanceof TextView))return;
+        TextView label=(TextView)value;
+        String pkg=source.getPackageName();
+        boolean payload=IslandNotificationText.read(pkg,source.getNotification()).hasContent()
+                || !DuoCompactText.messageBody(source.getNotification()).isBlank();
+        label.postOnAnimation(()->{
+            if(!current.getAsBoolean())return;
+            String detail="route="+route+";package="+pkg+";sourceText="+payload+";labelText="+(label.length()>0)
+                    +";shown="+label.isShown()+";width="+label.getWidth()+";height="+label.getHeight()
+                    +";alpha="+label.getAlpha()+";argb="+Integer.toHexString(label.getCurrentTextColor());
+            FeatureRuntimeLog.state("ISLAND_NOTICE_LABEL",detail,detail);
+        });
     }
     private void publish()throws Exception{
         if(compactWidth!=null&&compactText!=null)try{compactWidth.apply(compactText.naturalWidth(),published&&selected());}
@@ -461,6 +495,13 @@ final class DuoNotificationCards {
     }
     void close(){closed=true;hide();if(retiring.isEmpty())hosts.remove(this);}
     private void text(Object owner,String name,String value){Object view=field(owner,name);if(view instanceof TextView)((TextView)view).setText(value);}
+    private static void bindDirection(ImageView slot, Drawable direction) {
+        slot.setForceDarkAllowed(false);
+        slot.setImageTintList(null);
+        slot.clearColorFilter();
+        slot.setImageAlpha(255);
+        slot.setImageDrawable(direction);
+    }
     private void image(Object owner,String name,Drawable value){Object view=field(owner,name);if(view instanceof ImageView)((ImageView)view).setImageDrawable(value);}
     private View inflate(String name){return LayoutInflater.from(context).inflate(resource("layout",name),null);}
     // Runtime SystemUI resources, not resources in the module APK.

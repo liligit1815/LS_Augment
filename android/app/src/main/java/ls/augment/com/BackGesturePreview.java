@@ -30,19 +30,18 @@ final class BackGesturePreview extends View {
         super.onDraw(canvas);if(settings==null)return;
         icon=iconArtwork==null?null:iconArtwork.frame();background=backgroundArtwork==null?null:backgroundArtwork.frame();
         float center=getHeight()/2f,depth=ui.dp(28),height=ui.dp(156),edge=side==0?0:getWidth();
-        depth*=settings.backgroundScale/100f;height*=settings.backgroundScale/100f;
+        float backgroundFactor=settings.backgroundScale/100f;
         paint.setAlpha(255);
         if(background!=null){
             rect.set(side==0?edge:edge-depth,center-height/2,side==0?edge+depth:edge,center+height/2);
-            int save=canvas.save();if(side==1)canvas.scale(-1,1,rect.centerX(),rect.centerY());
-            canvas.drawBitmap(background,null,rect,paint);canvas.restoreToCount(save);
+            BackGestureMask.draw(canvas,background,rect,backgroundFactor,side,paint);
         }else{
-            wave.reset();float inward=side==0?depth:-depth;
+            height*=backgroundFactor;
+            wave.reset();float inward=(side==0?depth:-depth)*backgroundFactor;
             wave.moveTo(edge,center-height/2);wave.cubicTo(edge,center-height/5,edge+inward*2,center-height/6,edge+inward,center);
             wave.cubicTo(edge+inward*2,center+height/6,edge,center+height/5,edge,center+height/2);wave.close();
             paint.setColor(0x44354150);canvas.drawPath(wave,paint);
         }
-        depth=ui.dp(28);
         if(settings.custom&&icon!=null){
             float x=side==0?depth/2:getWidth()-depth/2,half=ui.dp(12);
             BackGestureIconPolicy.bounds(x-half,center-half,x+half,center+half,getWidth(),getHeight(),getResources().getDisplayMetrics().density,side,settings,bounds);

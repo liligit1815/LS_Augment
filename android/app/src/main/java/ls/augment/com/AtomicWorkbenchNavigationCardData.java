@@ -66,7 +66,7 @@ public final class AtomicWorkbenchNavigationCardData {
     }
 
     // Verified against the referenced OneStep NavigationDisplayFormatter's maneuver IDs.
-    private static String glyph(int id) {
+    public static String glyph(int id) {
         switch (id) {
             case 2: case 65: return "turn-left";
             case 3: case 66: return "turn-right";
@@ -84,7 +84,7 @@ public final class AtomicWorkbenchNavigationCardData {
         }
     }
 
-    private static String maneuver(int id) {
+    public static String maneuver(int id) {
         switch (id) {
             case 2: return "左转"; case 3: return "右转";
             case 4: return "向左前方行驶"; case 5: return "向右前方行驶";

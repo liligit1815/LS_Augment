@@ -166,6 +166,10 @@ public class TestCardHost {
  try{second.receive(invalidCall);throw new AssertionError();}catch(IllegalArgumentException expected){}check(callCard.island.children.get(0)==phone.compact.content,"missing original callback rejected before replacement");
  invalidCall.compact.content.listener=true;invalidCall.compact.content.resourcePackage="other";
  try{second.receive(invalidCall);throw new AssertionError();}catch(IllegalArgumentException expected){}check(callCard.island.children.get(0)==phone.compact.content,"foreign package root cannot masquerade as dialer control");
+Message fullCall=new Message();fullCall.pkg=phone.pkg;fullCall.id=phone.id;
+second.receive(fullCall);Handler.flush();
+check(callCard.panel.children.get(0)==fullCall.expanded.content && callCard.compactAction==fullCall.compact.content,
+        "dialer update may add a real detail panel and launch metadata while retaining its verified compact callback");
  FeatureSettings.flags.put("call",false);second.configurationChanged();check(!second.cards.containsKey(phone.id)&&second.cards.containsKey(assist.id),"phone selection remains independent of AI call assistance");
  FeatureSettings.flags.put("calendar_meeting",true);second.configurationChanged();Message calendar=new Message();calendar.pkg="com.zte.personalagent";calendar.id=calendar.pkg+"_meeting_17";calendar.action="action_meeting_card_click";
  second.receive(calendar);Handler.flush();Card calendarCard=second.cards.get(calendar.id);check(calendarCard!=null&&calendarCard.panel!=null,"calendar reminder retains native large panel");

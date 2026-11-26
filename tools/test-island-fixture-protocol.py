@@ -13,10 +13,10 @@ public final class FixtureProtocolCases {
  public static void main(String[] args){
   check(IslandFixtureProtocol.identity(RUN),"valid UUID hex");
   for(String bad:new String[]{null,"","a","A".repeat(32),"a".repeat(31),"a".repeat(33),"/".repeat(32)})check(!IslandFixtureProtocol.identity(bad),"bad identity");
-  String[] commands={"play","pause","stop","release","notice-expiry","notice-click","notice-reply","notice-remove","download","download-update","download-remove","finish","observe"};
+  String[] commands={"play","pause","stop","release","metadata","notice-expiry","notice-click","notice-reply","notice-reply-peer","published-start","published-update","published-end","notice-remove","download","download-update","download-remove","ongoing-start","ongoing-update","ongoing-static","ongoing-remove","layout-progress","layout-update","layout-unknown","layout-clear","layout-fractional","toast-show","toast-update","toast-filter","toast-repeat","toast-cancel","finish","observe"};
   for(String c:commands){
    check(IslandFixtureProtocol.allowedInMode(false,c),"default fixture retains all owned commands");
-   check(IslandFixtureProtocol.allowedInMode(true,c)==!(c.equals("play")||c.equals("pause")||c.equals("stop")),"notifications-only cannot drive media");
+   check(IslandFixtureProtocol.allowedInMode(true,c)==!(c.equals("play")||c.equals("pause")||c.equals("stop")||c.equals("metadata")),"notifications-only cannot drive media");
    check(admit(RUN,SECRET,4,5,c,1999,false)==1,"actual known command accepted before deadline");
    check(admit(RUN,SECRET,4,5,c,2000,false)==2,"deadline inclusive; no command extends lifetime");
    check(admit(RUN,SECRET,4,5,c,2001,false)==2,"late authenticated command cleanup only");
@@ -63,12 +63,22 @@ def main():
     assert root.get('package')=='ls.augment.regression.island'
     assert root.find('instrumentation').get(ns+'targetPackage')=='ls.augment.regression.island'
     assert all(e.get(ns+'exported')=='false' for e in root.findall('./application/activity'))
+    # The peer is another owned source, with its own UID, controls, channels and cleanup.
+    peer=ET.fromstring(module.fixture_manifest('peer'));peer_pkg=module.fixture_package('peer')
+    assert peer_pkg=='ls.augment.regression.island.peer' and peer.get('package')==peer_pkg
+    assert peer.find('instrumentation').get(ns+'targetPackage')==peer_pkg
+    assert [e.get(ns+'name') for e in peer.findall('uses-permission')]==['android.permission.POST_NOTIFICATIONS']
+    assert all(e.get(ns+'name').startswith(peer_pkg+'.') and e.get(ns+'exported')=='false' for e in peer.findall('./application/activity'))
+    peer_source=module.fixture_source((SOURCE.parent/'IslandFixtureRunner.java').read_text('utf-8'),'peer')
+    assert 'package '+peer_pkg+';' in peer_source and 'PACKAGE="'+peer_pkg+'"' in peer_source
+    assert 'cancelAll(' not in peer_source
     runner=(SOURCE.parent/'IslandFixtureRunner.java').read_text('utf-8')
     # Static safety contracts supplement actual admission execution; they are not device claims.
     assert 'deadline=started+175000' in runner and runner.count('deadline=')==1
     assert 'IslandFixtureProtocol.admit(' in runner and 'IslandFixtureProtocol.notificationTimeout(' in runner
     assert '"android.permission.DUMP",main,Context.RECEIVER_EXPORTED' in runner
-    assert 'cancelAll(' not in runner and 'requestAudioFocus' not in runner and 'MediaPlayer' not in runner and 'AudioTrack' not in runner
+    assert 'cancelAll(' not in runner and 'requestAudioFocus' not in runner and 'MediaPlayer' not in runner
+    assert 'arguments.getString("audioPlayback","false")' in runner and 'if(notificationsOnly&&audioPlayback)throw' in runner
     assert 'notifications.cancel(tag,1);notifications.cancel(tag,2)' in runner
     report={'status':'pass','sourceSha256':hashlib.sha256(SOURCE.read_bytes()).hexdigest(),'actual':results[0],'mutantsRejected':results[1:],'manifestPermission':['POST_NOTIFICATIONS'],'phoneUsed':False,'apkBuilt':False,'limitation':'Actual pure admission method and static fixture contracts only; Android service/lifecycle behavior still needs owned phone validation'}
     (a.output/'checks.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report,ensure_ascii=False,indent=2))

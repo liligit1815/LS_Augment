@@ -41,10 +41,25 @@ SOURCES = {
     "android/os/Looper.java": "package android.os;public class Looper {public static Looper getMainLooper(){return new Looper();}}",
     "android/os/Handler.java": r'''package android.os;import java.util.*;public class Handler {
       static final class Job {final Runnable r;final long at;Job(Runnable r,long at){this.r=r;this.at=at;}}
-      static final List<Job> jobs=new ArrayList<>();public Handler(Looper l){}public boolean postDelayed(Runnable r,long d){synchronized(jobs){jobs.add(new Job(r,SystemClock.now+d));}return true;}
+      static final List<Job> jobs=new ArrayList<>();public Handler(Looper l){}public boolean post(Runnable r){return postDelayed(r,0);}public boolean postDelayed(Runnable r,long d){synchronized(jobs){jobs.add(new Job(r,SystemClock.now+d));}return true;}
       public void removeCallbacks(Runnable r){synchronized(jobs){jobs.removeIf(j->j.r==r);}}
       public static void clear(){synchronized(jobs){jobs.clear();}}public static void tick(){List<Job> run=new ArrayList<>();synchronized(jobs){for(Job j:jobs)if(j.at<=SystemClock.now)run.add(j);jobs.removeAll(run);}for(Job j:run)j.r.run();}
     }''',
+    "android/view/Display.java": "package android.view;public class Display {public int getDisplayId(){return 7;}}",
+    "android/view/View.java": """package android.view;public class View {
+        public static final int VISIBLE=0;public boolean focus=true;
+        public boolean hasWindowFocus(){return focus;}public boolean isAttachedToWindow(){return true;}
+        public boolean isShown(){return true;}public int getWindowVisibility(){return VISIBLE;}
+        public Display getDisplay(){return new Display();}public View getRootView(){return this;}}""",
+    "android/view/Window.java": "package android.view;public class Window {public final View decor=new View();public View getDecorView(){return decor;}}",
+    "android/app/Activity.java": """package android.app;public class Activity {public final android.view.Window window=new android.view.Window();
+        public boolean split;public boolean isInMultiWindowMode(){return split;}public boolean isInPictureInPictureMode(){return false;}
+        public boolean isFinishing(){return false;}public boolean isDestroyed(){return false;}public android.view.Window getWindow(){return window;}}""",
+    "com/autonavi/minimap/route/foot/page/AjxFootNaviPage.java": """package com.autonavi.minimap.route.foot.page;public class AjxFootNaviPage {
+        public final android.app.Activity owner=new android.app.Activity();public boolean resumed;
+        public android.app.Activity getActivity(){return owner;}public android.view.View getContentView(){return owner.window.decor;}
+        public boolean isResumed(){return resumed;}public void onResume(){resumed=true;}public void onPause(){resumed=false;}
+        public void onWindowFocusChanged(boolean focus){owner.window.decor.focus=focus;}public void onDestroy(){resumed=false;}}""",
     "android/content/Context.java": r'''package android.content;public class Context {
       public String packageName="com.autonavi.minimap";public android.app.NotificationManager manager;
       public final ContentResolver resolver=new ContentResolver();public ContentResolver getContentResolver(){return resolver;}public String getPackageName(){return packageName;}public <T>T getSystemService(Class<T> type){return type.cast(manager);}
@@ -129,7 +144,7 @@ public final class TestWorkbenchAmapHook {
   final com.amap.bundle.drive.carprojection.module.AjxModuleCarProjection drive=new com.amap.bundle.drive.carprojection.module.AjxModuleCarProjection();
   final com.amap.bundle.drive.ajx.module.ModuleDriveNavi finish=new com.amap.bundle.drive.ajx.module.ModuleDriveNavi();
   final com.amap.bundle.wearable.connect.glass.AmapLinkService link=new com.amap.bundle.wearable.connect.glass.AmapLinkService();
-  Fixture()throws Exception{writerIdle();for(String key:new String[]{"writer","writerRoute","session","sequence"}){Field field=AtomicWorkbenchAmapWriter.class.getDeclaredField(key);field.setAccessible(true);if(field.getType()==long.class)field.set(null,0L);else field.set(null,null);}Handler.clear();SystemClock.now=1000;for(Field field:AtomicWorkbenchAmapHook.class.getDeclaredFields()){if(Modifier.isFinal(field.getModifiers()))continue;field.setAccessible(true);if(field.getType()==boolean.class)field.set(null,false);else if(field.getType()==long.class)field.set(null,0L);else if(field.getType()==String.class)field.set(null,"unsupported");else field.set(null,null);}FeatureSettings.context=service;FeatureSettings.on=FeatureSettings.media=true;FeatureSettings.listeners.clear();service.manager=manager;AtomicWorkbenchAmapHook.install(module,getClass().getClassLoader());check(module.callbacks.size()>=14,"named contracts not installed");for(Object mode:module.modes.values())check(mode.toString().equals("PASSTHROUGH"),"map exceptions must pass through");check(module.modes.size()==module.callbacks.size(),"a hook omitted explicit exception policy");}
+  Fixture()throws Exception{writerIdle();for(String key:new String[]{"writer","writerRoute","session","sequence"}){Field field=AtomicWorkbenchAmapWriter.class.getDeclaredField(key);field.setAccessible(true);if(field.getType()==long.class)field.set(null,0L);else field.set(null,null);}Handler.clear();SystemClock.now=1000;for(Field field:AtomicWorkbenchAmapHook.class.getDeclaredFields()){if(Modifier.isFinal(field.getModifiers()))continue;field.setAccessible(true);if(field.getType()==boolean.class)field.set(null,false);else if(field.getType()==long.class)field.set(null,0L);else if(field.getType()==int.class)field.set(null,-1);else if(field.getType()==String.class)field.set(null,"unsupported");else field.set(null,null);}FeatureSettings.context=service;FeatureSettings.on=FeatureSettings.media=true;FeatureSettings.listeners.clear();service.manager=manager;AtomicWorkbenchAmapHook.install(module,getClass().getClassLoader());check(module.callbacks.size()>=14,"named contracts not installed");for(Object mode:module.modes.values())check(mode.toString().equals("PASSTHROUGH"),"map exceptions must pass through");check(module.modes.size()==module.callbacks.size(),"a hook omitted explicit exception policy");}
   void post(){manager.notify("nav",12,navigation());}Notification current(){return manager.get("nav",12);}void drain(){SystemClock.now+=600;Handler.tick();}
   void walk(String text)throws Throwable{JSONObject j=new JSONObject().put("bizType","footnavi").put("title",text).put("content","进入测试道路");module.invoke(route,"notifyNaviInfo",new Class<?>[]{JSONObject.class},j);}
   void drive(String type,String text)throws Throwable{module.invoke(drive,"notifyOngoingCard",new Class<?>[]{String.class},"{\"type\":\""+type+"\",\"message\":\""+text+"\"}");}
@@ -191,6 +206,34 @@ public final class TestWorkbenchAmapHook {
   test("fresh structured navigation outranks spoken and text guidance until real expiry",()->{Fixture f=new Fixture();f.page();f.link(linkPayload(linkFields(),false,false));long seq=f.packet().getLong("sequence");f.audio(1,0,(short)0,"前方 100 米左转");f.walk("200 米后右转");f.drive("naviInfo","前方 300 米右转");writerIdle();check(f.packet().getLong("sequence")==seq&&"structured".equals(f.packet().getString("source")),"text or speech replaced fresh structure");SystemClock.now+=6001;f.audio(1,0,(short)0,"前方 50 米左转");Bundle next=f.packet();check("spoken".equals(next.getString("source"))&&!next.containsKey(AtomicWorkbenchAmapData.METRICS),"expired structure left false metrics in speech");});
   test("structured callback returning after page replacement cannot cross route generations",()->{Fixture f=new Fixture();var old=f.page();CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);AtomicReference<Throwable> failure=new AtomicReference<>();f.link.beforeReturn=()->{entered.countDown();await(release);};Thread callback=new Thread(()->{try{f.link(linkPayload(linkFields(),false,false));}catch(Throwable t){failure.set(t);}});callback.start();await(entered);f.destroy(old);f.page();release.countDown();join(callback);writerIdle();check(failure.get()==null&&f.service.resolver.publications.isEmpty(),"old structured callback crossed page session");});
   test("structured writer snapshots source metrics before asynchronous delivery",()->{Fixture f=new Fixture();f.page();Field field=AtomicWorkbenchAmapWriter.class.getDeclaredField("WORKER");field.setAccessible(true);ThreadPoolExecutor pool=(ThreadPoolExecutor)field.get(null);CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);pool.execute(()->{entered.countDown();await(release);});await(entered);Bundle raw=new Bundle();raw.putDouble("speed",30);AtomicWorkbenchAmapWriter.structured(5,SystemClock.now,raw);raw.putDouble("speed",999);release.countDown();Bundle sent=f.packet().getBundle(AtomicWorkbenchAmapData.METRICS);check(sent.getDouble("speed")==30,"mutable producer changed queued metrics");AtomicWorkbenchAmapWriter.ended(5);Bundle ended=f.packet();check("ended".equals(ended.getString("status"))&&!ended.containsKey(AtomicWorkbenchAmapData.METRICS),"ending retained structured metrics");});
+  test("same-session guidance survives a generic repost after 75 seconds and is cleared on cancellation",()->{
+   for(boolean structured:new boolean[]{false,true}){
+    Fixture f=new Fixture();f.post();
+    if(structured)f.link(linkPayload(linkFields(),false,false));else f.spoken("即将在道路尽头左转");
+    f.drain();long session=f.current().extras.getLong(AtomicWorkbenchAmapData.SESSION);
+    SystemClock.now+=75000;f.post();
+    Bundle old=f.current().extras;
+    check(session>0&&session==old.getLong(AtomicWorkbenchAmapData.SESSION),"repost changed session");
+    check("stale".equals(old.getString(STATUS))&&!old.containsKey(TITLE)&&!old.containsKey(AtomicWorkbenchAmapData.NOTIFICATION_METRICS),"expired route fields presented as live");
+    if(structured){Bundle step=old.getBundle(AtomicWorkbenchAmapData.LAST_STEP);
+     check(old.getInt(AtomicWorkbenchAmapData.LAST_MANEUVER,-1)==3&&step.getDouble("segmentRemainDist")==248.5&&"下一条路".equals(step.getString("nextRouteName")),"last junction lost");
+     check(!step.containsKey("speed")&&!step.containsKey("routeRemainTime")&&!step.containsKey("routeRemainDist"),"historical packet retained live trip");
+    }
+    else check("即将在道路尽头左转".equals(old.getString(AtomicWorkbenchAmapData.LAST_GUIDANCE)),"last spoken cue lost");
+    f.manager.cancel("nav",12);f.post();f.drain();Bundle next=f.current().extras;
+    check(next.getLong(AtomicWorkbenchAmapData.SESSION)!=session&&!next.containsKey(AtomicWorkbenchAmapData.LAST_GUIDANCE)&&!next.containsKey(AtomicWorkbenchAmapData.LAST_MANEUVER)&&!next.containsKey(AtomicWorkbenchAmapData.LAST_STEP),"next session inherited guidance");
+   }
+  });
+  test("only a focused full-screen route page suppresses the matching display",()->{
+    Fixture f=new Fixture();f.post();
+    var page=new com.autonavi.minimap.route.foot.page.AjxFootNaviPage(){};
+    f.module.invoke(page,"onResume",new Class<?>[]{});Handler.tick();f.drain();
+    check(f.current().extras.getInt(AtomicWorkbenchAmapData.VISIBLE_DISPLAY,-1)==7,"resumed page display missing");
+    f.module.invoke(page,"onWindowFocusChanged",new Class<?>[]{boolean.class},false);Handler.tick();f.drain();
+    check(f.current().extras.getInt(AtomicWorkbenchAmapData.VISIBLE_DISPLAY,-1)==-1,"call/desktop should restore island");
+    page.owner.split=true;f.module.invoke(page,"onWindowFocusChanged",new Class<?>[]{boolean.class},true);Handler.tick();f.drain();
+    check(f.current().extras.getInt(AtomicWorkbenchAmapData.VISIBLE_DISPLAY,-1)==-1,"split page suppressed island");
+  });
   test("island navigation works with Step off and carries real structured fields",()->{Fixture f=new Fixture();FeatureSettings.on=false;FeatureSettings.island=true;IslandSceneSelection.on=true;f.post();f.link(linkPayload(linkFields(),false,false));f.drain();Bundle b=f.current().extras.getBundle(AtomicWorkbenchAmapData.NOTIFICATION_METRICS);check(b!=null&&b.getDouble("segmentRemainDist")==248.5&&b.getDouble("routeRemainDist")==5432.75,"island lost actual metrics without Step");IslandSceneSelection.on=false;FeatureSettings.changed();f.drain();check(!f.current().extras.containsKey(AtomicWorkbenchAmapData.NOTIFICATION_METRICS),"disabled island retained old metrics");FeatureSettings.island=false;});
   System.out.println("WORKBENCH AMAP HOOK RESULT "+tests+" passed; "+checks+" assertions");
  }
@@ -207,7 +250,7 @@ def main():
         raise RuntimeError("The real org.json runtime is required for Amap payload tests")
     with tempfile.TemporaryDirectory(prefix="lsa-workbench-amap-hook-") as temporary:
         SUPPORT["compile_run"](Path(temporary), sources,
-            ["hook/AtomicWorkbenchAmapHook.java", "hook/AtomicWorkbenchAmapWriter.java", "AtomicWorkbenchAmapData.java", "AtomicWorkbenchAmapLinkData.java"],
+            ["hook/AtomicWorkbenchAmapHook.java", "hook/AmapRoutePageVisibility.java", "hook/AtomicWorkbenchAmapWriter.java", "AtomicWorkbenchAmapData.java", "AtomicWorkbenchAmapLinkData.java"],
             "ls.augment.com.hook.TestWorkbenchAmapHook", json_jar)
 
 

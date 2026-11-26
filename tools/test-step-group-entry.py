@@ -102,6 +102,7 @@ public class GroupHostCases {
  static class WorkspaceDeck {static final int NAVIGATION=5;}
  static class Bar {Deck deck=new Deck();Upper upper;View bar=new View();}
  static class Geometry {int sideX=800,top=320;}
+ void commitSlotFrame(Runnable committed){committed.run();} // The separately exercised slot-frame port.
  static class Ownership {String path(){return "exact";}}
  static class Input {int released,ended;Runnable pending;void release(Runnable r){released++;pending=r;}void endEntryHold(){ended++;}void frame(){Runnable r=pending;pending=null;r.run();}}
  Queue main=new Queue();Entry entry=new Entry();Bar quickBar=new Bar();Input input=new Input();View panel=new View();Geometry geometry=new Geometry();Ownership ownership=new Ownership();

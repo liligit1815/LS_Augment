@@ -270,10 +270,10 @@ final class LiveWorkspace {
             rows.addView(cell, new LinearLayout.LayoutParams(-1, 0));
         }
         preview.addView(rows, new FrameLayout.LayoutParams(-1, -1));
-        panel.addView(preview, new LinearLayout.LayoutParams(previewWidth, previewHeight));
+        panel.addView(preview, new LinearLayout.LayoutParams(-1, -1));
         panel.setBackgroundColor(0xff202126);
         showSlots();
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(previewWidth, -2,
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(previewWidth, previewHeight,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.LEFT; lp.x = geometry.sideX; lp.y = geometry.top;
@@ -717,10 +717,8 @@ final class LiveWorkspace {
         if(closing || closed || entry==null || entry.finishing || entry.complete)return;
         entry.finishing=true;
         final long ticket=fence.begin();
-        entry.frames(main,()->{
+        entry.frames(main,()->commitSlotFrame(()->{
             if(!fence.current(ticket))return;
-            int[] at=new int[2];panel.getLocationOnScreen(at);
-            if(at[0]!=geometry.sideX || at[1]!=geometry.top || panel.getWidth()!=previewWidth){fail("整组副栏最终位置未确认");return;}
             Bundle b=new Bundle();b.putIntArray("entrySlots",slots.snapshot());
             rpc("entryReady",b,result->{
                 if(!fence.current(ticket))return;
@@ -737,7 +735,7 @@ final class LiveWorkspace {
                     publishViewState();
                 });
             });
-        },this::fail,panel,quickBar.bar);
+        }),this::fail,panel,quickBar.bar);
     }
     final Runnable upperDisable=this::drainDisabledUpper;
     void scheduleUpperDisable(){
@@ -1130,19 +1128,27 @@ final class LiveWorkspace {
                 if(!panel.isAttachedToWindow() || !panel.isHardwareAccelerated())
                     throw new IllegalStateException("副格绘制窗口未就绪");
                 pendingNativeSlot=-1;showSlots();
-                panel.getViewTreeObserver().registerFrameCommitCallback(()->main.post(()->{
-                    if(delivered[0] || generation!=slotFrameGeneration || closing || closed)return;
-                    delivered[0]=true;
-                    int[] at=new int[2];panel.getLocationOnScreen(at);
-                    if(at[0]!=geometry.sideX || at[1]!=geometry.top || panel.getWidth()!=previewWidth){
-                        fail("副格最终绘制位置不一致");return;
+                Runnable frame=new Runnable(){
+                    @Override public void run(){
+                        if(delivered[0] || generation!=slotFrameGeneration || closing || closed)return;
+                        int[] at=new int[2];panel.getLocationOnScreen(at);
+                        if(at[0]==geometry.sideX && at[1]==geometry.top && panel.getWidth()==previewWidth
+                                && panel.getHeight()==previewHeight){
+                            delivered[0]=true;committed.run();return;
+                        }
+                        // updateViewLayout may reach WM after the preceding render commit.
+                        panel.getViewTreeObserver().registerFrameCommitCallback(()->main.post(this));
+                        panel.postInvalidateOnAnimation();
                     }
-                    committed.run();
-                }));
+                };
+                panel.getViewTreeObserver().registerFrameCommitCallback(()->main.post(frame));
                 panel.invalidate();
                 main.postDelayed(()->{
                     if(!delivered[0] && generation==slotFrameGeneration && !closing && !closed){
-                        delivered[0]=true;fail("副格最终绘制提交超时");
+                        delivered[0]=true;
+                        int[] at=new int[2];panel.getLocationOnScreen(at);
+                        fail("副格最终绘制提交超时；实际="+at[0]+","+at[1]+"/"+panel.getWidth()+"x"+panel.getHeight()
+                                +"；预期="+geometry.sideX+","+geometry.top+"/"+previewWidth+"x"+previewHeight);
                     }
                 },1200);
             }catch(Throwable error){fail("副格绘制确认失败："+error);}

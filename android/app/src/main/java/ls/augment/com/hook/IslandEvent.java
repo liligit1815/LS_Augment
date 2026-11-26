@@ -37,7 +37,8 @@ final class IslandEvent {
         // Action freshness still uses revision. A new source timestamp alone is
         // not new visible content and must not reopen a manually collapsed card.
         this.progress=progress==null?ls.augment.com.IslandNotificationProgress.NONE:progress;
-        this.presentation=java.util.Arrays.asList(title,detail,compact,List.copyOf(labels),this.progress.displayIdentity());
+        this.presentation="navigation".equals(scene) ? instance
+                : java.util.Arrays.asList(title,detail,compact,List.copyOf(labels),this.progress.displayIdentity());
         this.detailLines=Math.max(1,Math.min(64,detailLines));
         this.sourcePackage=sourcePackage;this.sourceChannel=sourceChannel;
         this.contentFields=java.util.Map.copyOf(contentFields);this.notification=notification;

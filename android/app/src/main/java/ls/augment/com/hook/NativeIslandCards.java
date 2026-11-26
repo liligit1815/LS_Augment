@@ -314,15 +314,15 @@ final class NativeIslandCards {
         boolean compactOnly = NativeIslandCardProtocol.compactOnly(scene);
         boolean compactCallback = NativeIslandCardProtocol.compactCallback(scene);
         String action = (String) launch.invoke(message);
-        if (compact == null || (!compactOnly && expanded == null) || (compactOnly && expanded != null)
-                || (compactOnly && !compactCallback && (action == null || action.isEmpty()))
-                || (compactCallback && action != null && !action.isEmpty()))
-            throw new IllegalArgumentException("card_content_missing:" + id);
+        if (compact == null || (!compactOnly && expanded == null)
+                || (compactOnly && !compactCallback && (expanded != null || action == null || action.isEmpty())))
+            throw new IllegalArgumentException("card_content_missing:" + id + ";small=" + (compact != null)
+                    + ";large=" + (expanded != null) + ";launch=" + (action != null && !action.isEmpty()));
         View compactView = (View) apply.invoke(compact, context, new AppWidgetHostView(context));
         // Compact-only sources still have a detail surface: reuse a second instance of their
         // real summary, retaining its actions instead of fabricating business fields or buttons.
         View largeView = (View) apply.invoke(expanded == null ? compact : expanded, context, new AppWidgetHostView(context));
-        if (compactView == null || (!compactOnly && largeView == null)) throw new IllegalStateException("card_apply_empty");
+        if (compactView == null || largeView == null) throw new IllegalStateException("card_apply_empty");
         // These OEM cards only have a launch action. Their SDK child click callbacks have no
         // registered producer listener; let the ordinary manager dispatch the original action.
         if (compactOnly && !compactCallback) clearCompactClicks(compactView);
@@ -361,7 +361,9 @@ final class NativeIslandCards {
             }
         }
         // Render, validate and measure before changing the currently displayed card.
-        initialize.invoke(card.island, pkg, id, action, 1);
+        // The verified dialer control owns its click. An optional launch string on newer
+        // payloads must not give the wrapping view a second action for the same gesture.
+        initialize.invoke(card.island, pkg, id, compactCallback ? null : action, 1);
         card.island.removeAllViews(); card.island.addView(compactView);
         if (card.panel != null) { card.panel.removeAllViews(); card.panel.addView(largeView); }
         card.panelHeight = height;

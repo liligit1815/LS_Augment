@@ -47,6 +47,7 @@ final class IslandLiveScenes {
     private final IslandOwnershipRegistry ownership=new IslandOwnershipRegistry();
     private final IslandFrameProof nativeFrames=new IslandFrameProof();
     private final IslandExpansionRequests expansionRequests=new IslandExpansionRequests();
+    private final IslandNavigationLink navigationLink = new IslandNavigationLink();
     private final Runnable changed=this::refresh;
     private final Runnable guidanceExpired=this::refresh;
     private final Runnable expiry=this::updateOwnership;
@@ -174,6 +175,7 @@ final class IslandLiveScenes {
         IslandLiveScenes value=active;if(value!=null){if(value.ongoing!=null)value.ongoing.posted(source);if(value.counts!=null)value.counts.posted(source);value.schedule();}
     }
     static void notificationRemoved(StatusBarNotification source){
+        if (active != null && source != null) active.navigationLink.removed(source.getKey());
         IslandLiveScenes value=active;if(value!=null){if(value.ongoing!=null)value.ongoing.removed(source);if(value.counts!=null)value.counts.removed(source);value.schedule();}
     }
     static boolean countSelected(StatusBarNotification source){
@@ -232,6 +234,7 @@ final class IslandLiveScenes {
         Map<String,IslandEvent> nextEvents=new LinkedHashMap<>();
         if(builtin!=null)nextEvents.putAll(builtin.snapshot(user));
         if(IslandSceneSelection.enabled(context,"navigation")&&listener!=null)navigation(listener,nextEvents);
+        else navigationLink.close();
         if(IslandSceneSelection.enabled(context,"screen_record")&&screen!=null){
             Screen snapshot=screen;View view=snapshot.source.get();
             if(view!=null&&view.isAttachedToWindow()){
@@ -346,9 +349,17 @@ final class IslandLiveScenes {
         if(until>0)MAIN.postDelayed(expiry,Math.max(1,until-SystemClock.elapsedRealtime()));
     }
     private void navigation(NotificationListenerService listener,Map<String,IslandEvent> next){
+        boolean linkNeeded = false;
         try{
             long now=SystemClock.elapsedRealtime(),nearestExpiry=Long.MAX_VALUE;
             StatusBarNotification[] active=listener.getActiveNotifications();if(active==null)return;
+            int amapRoutes = 0;
+            for (StatusBarNotification item : active) {
+                if (item.getUserId() == user && AtomicWorkbenchAmapData.PACKAGE.equals(item.getPackageName())
+                        && item.isOngoing() && (item.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) == 0
+                        && (Notification.CATEGORY_NAVIGATION.equals(item.getNotification().category)
+                        || "ROUTE_CHANNEL_ID".equals(item.getNotification().getChannelId()))) amapRoutes++;
+            }
             NotificationListenerService.RankingMap ranks=listener.getCurrentRanking();
             for(StatusBarNotification source:active){
                 if(next.size()>=8)break;
@@ -365,21 +376,48 @@ final class IslandLiveScenes {
                 String detail=String.valueOf(n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT,n.extras.getCharSequence(Notification.EXTRA_TEXT,"")));
                 String words=title+" "+detail;
                 if(words.contains("导航已结束")||words.contains("导航结束")||words.contains("已退出导航")||words.contains("已到达目的地")
-                        ||words.contains("规划路线")||words.contains("算路中")||"ended".equals(n.extras.getString(AtomicWorkbenchAmapData.STATUS)))continue;
+                        ||words.contains("已停止导航")||words.contains("导航已停止")||AtomicWorkbenchAmapData.replanning(words)
+                        ||"ended".equals(n.extras.getString(AtomicWorkbenchAmapData.STATUS)))continue;
                 String key="navigation_"+source.getUid()+"_"+source.getId()+"_"+Integer.toHexString(source.getKey().hashCode());
                 IslandNavigationPresentation data=IslandNavigationPresentation.read(pkg,n,now);
+                if (AtomicWorkbenchAmapData.PACKAGE.equals(pkg) && root.getDisplay() != null
+                        && n.extras.getInt(AtomicWorkbenchAmapData.VERSION, 0) == AtomicWorkbenchAmapData.CONTRACT
+                        && n.extras.getInt(AtomicWorkbenchAmapData.VISIBLE_DISPLAY, -1) == root.getDisplay().getDisplayId()
+                        && pkg.equals(IslandPresentation.focusedPackage(root, user))) continue;
+                long session = AtomicWorkbenchAmapData.PACKAGE.equals(pkg) ? n.extras.getLong(AtomicWorkbenchAmapData.SESSION, 0L) : 0L;
+                if (amapRoutes == 1 && session > 0 && source.getUid() / 100000 == user
+                        && android.os.UserHandle.getUserHandleForUid(source.getUid()).equals(android.os.Process.myUserHandle())
+                        && IslandPresentation.mode(context, root, user, "navigation", pkg, n.getChannelId(), IslandEnvironmentRules.INHERIT)
+                        != IslandEnvironmentRules.OFF) {
+                    android.os.Bundle linked = navigationLink.read(context, source.getKey(), session, now);
+                    linkNeeded = true;
+                    nearestExpiry = Math.min(nearestExpiry, navigationLink.nextCheck(now));
+                    if (linked != null && (!"structured".equals(n.extras.getString(AtomicWorkbenchAmapData.SOURCE)) ||
+                            data.expires <= now ||
+                            linked.getLong("navigation_elapsed") > n.extras.getLong(AtomicWorkbenchAmapData.UPDATED))) {
+                        data = IslandNavigationPresentation.fromMetrics(linked.getBundle(AtomicWorkbenchAmapData.METRICS),
+                                linked.getLong("navigation_elapsed") + AtomicWorkbenchAmapData.MAX_AGE_MS + 1);
+                    }
+                }
                 title=data.title;detail=data.detail;
                 if(data.expires>now)nearestExpiry=Math.min(nearestExpiry,data.expires);
-                Object revision=Objects.hash(IslandHeadsUpBridge.revision(source),title,detail);IslandEvent old=events.get(key);
-                Object instance=old!=null&&old.uid==source.getUid()?old.instance:new Object();
+                Object revision=List.of(IslandHeadsUpBridge.revision(source), title, detail, data.compact, data.glyph);
+                IslandEvent old=events.get(key);
+                Object instance=session > 0L ? session : old!=null&&old.uid==source.getUid()?old.instance:new Object();
                 Runnable open=()->sendNavigation(source,n.contentIntent);
                 List<IslandEvent.Action> actions=new ArrayList<>();
                 for(Notification.Action action:IslandDownloadSource.actions(n))actions.add(new IslandEvent.Action(action.title.toString(),()->sendNavigation(source,action.actionIntent)));
                 if(actions.isEmpty())actions.add(new IslandEvent.Action("返回导航",open));
-                next.put(key,new IslandEvent(key,"navigation",user,source.getUid(),instance,revision,title,detail,title,icon(pkg),open,actions));
+                Drawable arrow = data.glyph.isEmpty() ? icon(pkg) : GlassIcon.islandDirection(data.glyph);
+                IslandEvent event = new IslandEvent(key, "navigation", user, source.getUid(), instance, revision,
+                        title, detail, data.compact, arrow, open, actions).source(pkg, n.getChannelId()).notification(source);
+                if (!data.glyph.isEmpty()) event = event.content(Map.of("road", data.road, "trip", data.trip))
+                        .expandedIcon(GlassIcon.islandDirection(data.glyph));
+                next.put(key, event);
             }
             if(nearestExpiry<Long.MAX_VALUE)MAIN.postDelayed(guidanceExpired,Math.max(1,nearestExpiry-now));
         }catch(RuntimeException missing){capability("navigation",false,"snapshot:"+missing.getClass().getSimpleName());}
+        finally { if (!linkNeeded) navigationLink.close(); }
     }
     private void sendNavigation(StatusBarNotification source,PendingIntent intent){
         NotificationListenerService listener=DynamicIslandHook.notificationSource();if(listener==null||intent==null)return;
@@ -416,6 +454,7 @@ final class IslandLiveScenes {
         FeatureSettings.diagnostic(context,IslandSceneRegistry.key(scene)+"_capability",ready?"ready:"+BuildConfig.VERSION_CODE:"unavailable:"+reason);
     }
     private void release(){
+        navigationLink.close();
         if(ambient!=null){ambient.close();ambient=null;}
         expansionRequests.cancel();
         MAIN.removeCallbacks(guidanceExpired);

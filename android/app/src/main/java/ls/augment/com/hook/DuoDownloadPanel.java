@@ -177,6 +177,13 @@ final class DuoDownloadPanel {
         boolean customRate=event.contentFields.containsKey("rate_detail")&&!display.detail.equals(event.detail);
         String metric=customRate?"":event.contentFields.getOrDefault("emphasis","");
         String description=customRate?display.detail:event.contentFields.getOrDefault("rate_detail",display.detail);
+        if ("navigation".equals(event.scene) && event.contentFields.containsKey("road")) {
+            String road = event.contentFields.get("road");
+            conversationLabel.setText(road);
+            conversationLabel.setVisibility(road.isEmpty() ? View.GONE : View.VISIBLE);
+            description = event.contentFields.get("trip");
+            detail.setMaxLines(Integer.MAX_VALUE);
+        }
         nativeAppearance();title.setText(display.title);detail.setText(description);detail.setVisibility(description.isEmpty()?View.GONE:View.VISIBLE);
         emphasis.setText(metric);emphasis.setVisibility(metric.isEmpty()?View.GONE:View.VISIBLE);
         icon.setImageDrawable(event.expandedIcon);title.setOnClickListener(null);title.setClickable(false);

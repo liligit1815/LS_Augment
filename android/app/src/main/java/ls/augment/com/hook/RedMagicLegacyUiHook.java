@@ -79,21 +79,14 @@ final class RedMagicLegacyUiHook {
                     TapState state = TAPS.get(view);
                     if (state == null) { state = new TapState(); TAPS.put(view,state); }
                     float slop=12*view.getResources().getDisplayMetrics().density;
-                    if (event.getActionMasked() == MotionEvent.ACTION_DOWN) { state.x=event.getX(); state.y=event.getY(); state.down=event.getEventTime();state.moved=false; }
-                    if (event.getActionMasked() == MotionEvent.ACTION_MOVE&&Math.hypot(event.getX()-state.x,event.getY()-state.y)>slop)state.moved=true;
-                    if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) { state.up=0; state.down=0; }
-                    if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                        boolean tap = !state.moved&&event.getEventTime()-state.down < 250
-                                && Math.hypot(event.getX()-state.x,event.getY()-state.y) < slop;
-                        if (tap && state.up > 0 && event.getEventTime()-state.up < 320
-                                &&Math.hypot(event.getX()-state.lastX,event.getY()-state.lastY)<slop*2) {
-                            state.up=0;
-                            PowerManager power = view.getContext().getSystemService(PowerManager.class);
-                            call(power,"goToSleep",SystemClock.uptimeMillis());
-                            return true;
-                        }
-                        state.up=tap?event.getEventTime():0;
-                        state.lastX=event.getX();state.lastY=event.getY();
+                    int action=event.getActionMasked();
+                    boolean island=(action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_UP)
+                            && NativeIslandHost.containsStatusBarTouch(view,event.getRawX(),event.getRawY());
+                    if(state.accept(event,slop,island)){
+                        PowerManager power=view.getContext().getSystemService(PowerManager.class);
+                        call(power,"goToSleep",SystemClock.uptimeMillis());
+                        FeatureRuntimeLog.event("STATUSBAR_DOUBLE_TAP_SLEEP","recognized;target=statusbar");
+                        return true;
                     }
                     return PASS;
                 }, null);
@@ -471,5 +464,35 @@ final class RedMagicLegacyUiHook {
             if(old!=null&&view.getTransitionAlpha()==0f)view.setTransitionAlpha(old);
         }
     }
-    private static final class TapState {long down,up;float x,y,lastX,lastY;boolean moved;}
+    private static final class TapState {
+        long down=-1,up=-1,lastDown=-1;
+        float x,y,lastX,lastY;
+        boolean moved;
+
+        boolean accept(MotionEvent e,float slop,boolean island){
+            switch(e.getActionMasked()){
+                case MotionEvent.ACTION_DOWN:
+                    if(e.getDownTime()<=lastDown)return false;
+                    down=lastDown=e.getDownTime();
+                    x=e.getX();y=e.getY();moved=island;
+                    if(island)up=-1;
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    if(Math.hypot(e.getX()-x,e.getY()-y)>slop)moved=true;
+                    return false;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_CANCEL:
+                    down=up=-1;return false;
+                case MotionEvent.ACTION_UP:
+                    if(down<0 || e.getDownTime()!=down)return false;
+                    boolean tap=!island && !moved && e.getEventTime()-down<250 && Math.hypot(e.getX()-x,e.getY()-y)<slop;
+                    boolean pair=tap && up>=0 && down>=up && e.getEventTime()-up<320
+                            && Math.hypot(e.getX()-lastX,e.getY()-lastY)<slop*2;
+                    down=-1;up=tap&&!pair?e.getEventTime():-1;
+                    lastX=e.getX();lastY=e.getY();
+                    return pair;
+                default:return false;
+            }
+        }
+    }
 }

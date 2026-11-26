@@ -103,6 +103,25 @@ public final class DeviceRegressionRunner extends Instrumentation {
                     .put("installedModuleVersion", context.getPackageManager().getPackageInfo(context.getPackageName(), 0).getLongVersionCode())
                     .put("at", System.currentTimeMillis());
             switch (operation) {
+                case "island-navigation-presentation": {
+                    JSONObject navigation = ls.augment.com.hook.IslandNavigationDeviceCases.run(this,
+                            "true".equals(arguments.getString("observeSilence")));
+                    navigation.put("islandEnabled", config.get(SystemUiOptions.ISLAND))
+                            .put("navigationEnabled", config.get("ls_augment_native_island_scene_support_navigation"));
+                    JSONArray processes = new JSONArray();
+                    for (Object value : context.getSharedPreferences("hook-processes", Context.MODE_PRIVATE).getAll().values()) {
+                        if (!(value instanceof String)) continue;
+                        JSONObject record = new JSONObject((String) value);
+                        String process = record.optString("process");
+                        if (process.equals("com.android.systemui") || process.equals("com.autonavi.minimap"))
+                            processes.put(new JSONObject().put("process", process).put("pid", record.optInt("pid"))
+                                    .put("version", record.optString("moduleVersion")));
+                    }
+                    navigation.put("processes", processes);
+                    report.put("navigation", navigation);
+                    result.putString("navigation", navigation.toString());
+                    break;
+                }
                 case "update-prompt-preview":
                     report.put("preview", UpdatePromptPreview.run(this,
                             new String(android.util.Base64.decode(arguments.getString("manifest"), android.util.Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8),
