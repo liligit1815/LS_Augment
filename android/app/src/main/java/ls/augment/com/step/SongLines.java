@@ -42,6 +42,8 @@ public final class SongLines {
             if(original!=null&&!Arrays.asList(original.split("\n")).contains(row.getValue()))lines.put(row.getKey(),original+"\n"+row.getValue());
         }
     }
+    /** Read-only access for consumers that keep their own immutable timeline. */
+    public void forEachTimedLine(java.util.function.BiConsumer<Long,String> visitor){lines.forEach(visitor);}
     public boolean empty(){return lines.isEmpty() && plain.isEmpty();}
     public boolean timeline(){return lines.size()>1;}
     public static final class Display {

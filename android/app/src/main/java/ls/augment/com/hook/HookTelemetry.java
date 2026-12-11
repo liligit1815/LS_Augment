@@ -33,7 +33,35 @@ final class HookTelemetry {
     private static long batchSequence,pendingBatchStarted,retriedBatches,exhaustedBatches,expiredBatches,terminalBatches;
     private static volatile long pendingRetryAt;
     private static boolean configListening;
-    private static final Runnable configChanged=()->requestPublish(1000);
+    private static final Runnable configChanged=HookTelemetry::refreshTraceFlags;
+    private static final AtomicLong registration=new AtomicLong(1);
+    private static volatile long acceptedRegistration,providerEpoch,requestedCapture,answeredCapture;
+    private static volatile boolean legacyProvider;
+    private static void refreshTraceFlags(){
+        Context context=FeatureSettings.from(null);
+        if(context!=null){
+            shoulder=FeatureSettings.enabled(context,FeatureSettings.SHOULDER_DIAGNOSTICS);
+            ai=FeatureSettings.enabled(context,FeatureSettings.AI_TRIGGER_DIAGNOSTICS);
+        }
+    }
+    // Runs on the existing configuration worker. An unchanged reply schedules nothing.
+    static String systemReceiptSession(){
+        return "system".equals(process)||"system_server".equals(process)?deliverySession:null;
+    }
+    static synchronized void runtimeRequest(Bundle reply){
+        long epoch=reply.getLong("telemetryEpoch",0);
+        if(epoch!=providerEpoch||legacyProvider!=(epoch==0)){
+            providerEpoch=epoch;legacyProvider=epoch==0;registration.incrementAndGet();
+            requestedCapture=answeredCapture=0;
+            requestPublish(0);
+        }
+        if(epoch!=0&&acceptedRegistration!=registration.get())requestPublish(1000);
+        long capture=reply.getLong("telemetryCapture",0);
+        if(capture!=requestedCapture){
+            requestedCapture=capture;
+            if(capture!=0)requestPublish(0);
+        }
+    }
     private static int pendingBatchAttempts;
     private static final AtomicLong dropped=new AtomicLong(),sequence=new AtomicLong();
     private static final AtomicLong workbenchSequence=new AtomicLong(),workbenchDropped=new AtomicLong();
@@ -58,6 +86,7 @@ final class HookTelemetry {
         public HookTelemetryObserver.StackResult capture(Throwable error){return errorStacks.capture(error);}
         public void firstFailure(Counter counter,ErrorRecord error){
             String kind=error.source==HookTelemetryObserver.ErrorSource.PROCEED_CHAIN?"HOOK_PROCEED_CHAIN_FAILURE":"HOOK_MODULE_CALLBACK_FAILURE";
+            startup(kind,"target="+counter.target+";eventId="+error.eventId,null);
             android.util.Log.e("LS_Augment",kind+" process="+process+" target="+counter.target+" at="+error.at
                 +" eventId="+error.eventId+" error="+error.summary+" stackState="+error.stackState+(error.stack.isEmpty()?"":"\n"+error.stack));
         }
@@ -65,9 +94,17 @@ final class HookTelemetry {
     private static long lastPublished;
     private static long historyCutoff;
     private static final AtomicInteger publishWarnings=new AtomicInteger();
-    private static final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"LSA-DiagnosticWriter");t.setDaemon(true);return t;});
-    // Keep the existing 60-second freshness contract. Only this low-frequency
-    // liveness heartbeat remains when optional traces and event delivery are idle.
+    private static final ScheduledExecutorService worker=createWriter();
+    private static ScheduledExecutorService createWriter(){
+        ScheduledThreadPoolExecutor executor=new ScheduledThreadPoolExecutor(1,r->{
+            Thread thread=new Thread(r,"LSA-DiagnosticWriter");thread.setDaemon(true);return thread;
+        });
+        executor.setRemoveOnCancelPolicy(true);
+        executor.setKeepAliveTime(60,TimeUnit.SECONDS);
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+    // Used only with a receiver that requires the original periodic protocol.
     private static final long HEARTBEAT_MS=45000;
     private static final Object SCHEDULE_LOCK=new Object();
     private static ScheduledFuture<?> scheduled;
@@ -86,22 +123,24 @@ final class HookTelemetry {
     }
     private static void scheduledPublish(){
         synchronized(SCHEDULE_LOCK){scheduled=null;}
-        try{publish();}finally{requestPublish(nextPublishDelay());}
+        try{publish();}finally{long delay=nextPublishDelay();if(delay>=0)requestPublish(delay);}
     }
     private static long nextPublishDelay(){
         if(!pendingBatch.isEmpty())return Math.max(1000,pendingRetryAt-SystemClock.elapsedRealtime());
-        return shoulder||ai||!trace.isEmpty()?3000:HEARTBEAT_MS;
+        if(!trace.isEmpty())return 3000;
+        if(legacyProvider)return shoulder||ai?3000:HEARTBEAT_MS;
+        return -1;
     }
     static void loaded(String name,String engine){process=name;framework=engine;requestPublish(1000);}
     static int registrationCount(){int count=0;for(Counter counter:counters.values())if("REGISTERED".equals(counter.state))count++;return count;}
     static void ready(String name){
         String target="system".equals(process)?"system":name;
         if(!ls.augment.com.HookTargetRegistry.contains(target))return;
-        packages.add(target);
+        boolean added=packages.add(target);
         // Shared OEM processes can ready several scoped packages. Keep the
         // process's own package as the legacy label and retain every target.
         if("unknown".equals(pkg)||target.equals(process)||"system".equals(target))pkg=target;
-        requestPublish(1000);
+        if(added){registration.incrementAndGet();requestPublish(1000);}
     }
     private static JSONArray packageNames(){return new JSONArray(new TreeSet<>(packages));}
     static HookBuilder observe(HookBuilder delegate,Executable target){return new HookBuilder(){
@@ -113,7 +152,9 @@ final class HookTelemetry {
             Counter counter=new Counter(target.toGenericString());counters.put(id,counter);
             try{HookHandle handle=delegate.intercept(HookTelemetryObserver.observe(hooker,counter,System::currentTimeMillis,errorRecorder));
                 counter.state="REGISTERED";return handle;}
-            catch(Throwable error){counter.registrationFailed(error,System.currentTimeMillis(),errorRecorder);if(error instanceof Error)throw (Error)error;throw new IllegalStateException(error);}
+            catch(Throwable error){counter.registrationFailed(error,System.currentTimeMillis(),errorRecorder);
+                startup("HOOK_REGISTRATION_FAILED","target="+counter.target+";type="+error.getClass().getName(),null);
+                if(error instanceof Error)throw (Error)error;throw new IllegalStateException(error);}
         }
     };}
     static void detail(String feature,String value){
@@ -159,7 +200,9 @@ final class HookTelemetry {
                 ||AtomicWorkbenchLogPolicy.runtime(event[0],event[2])))return true;
         return false;
     }
+    static boolean detailEnabled(){return ai||shoulder;}
     static void event(String message){
+        if(!ai&&!shoulder)return;
         String upper=message.toUpperCase(Locale.ROOT);
         if(upper.contains("TGK")||upper.contains("SHOULDER")||upper.contains("RAPID"))detail("SHOULDER",message);
         else if(upper.contains("AI_")||upper.contains("AI."))detail("AI",message);
@@ -179,7 +222,10 @@ final class HookTelemetry {
         shoulder=FeatureSettings.enabled(context,FeatureSettings.SHOULDER_DIAGNOSTICS);
         ai=FeatureSettings.enabled(context,FeatureSettings.AI_TRIGGER_DIAGNOSTICS);
         if(!pendingBatch.isEmpty()&&now<pendingRetryAt)return;
-        if(lastPublished>0&&pendingBatch.isEmpty()&&!shoulder&&!ai&&!hasRuntimeEvents()&&now-lastPublished<15000)return;
+        long revision=registration.get(),capture=requestedCapture;
+        boolean requested=capture!=0&&capture!=answeredCapture;
+        if(!legacyProvider&&!requested&&acceptedRegistration==revision&&pendingBatch.isEmpty()&&trace.isEmpty())return;
+        if(legacyProvider&&lastPublished>0&&pendingBatch.isEmpty()&&!shoulder&&!ai&&!hasRuntimeEvents()&&now-lastPublished<15000)return;
         lastPublished=now;lastPublishAttemptAt=System.currentTimeMillis();
         if(pendingBatch.isEmpty()){
             pendingPayload="";pendingBatchId="";pendingBatchAttempts=0;
@@ -191,32 +237,39 @@ final class HookTelemetry {
         if(!pendingBatch.isEmpty()&&++pendingBatchAttempts==2)retriedBatches++;
         phase="snapshot_encode";
         JSONObject out=new JSONObject().put("package",pkg).put("packages",packageNames()).put("process",process).put("pid",android.os.Process.myPid())
-            .put("diagnosticWriterState",FeatureSettings.diagnosticWriterState())
             .put("moduleVersion",BuildConfig.VERSION_NAME).put("framework",framework).put("moduleLoadedAt",startedWall)
-            .put("processStartedElapsed",android.os.Process.getStartElapsedRealtime()).put("moduleLoadedElapsed",startedElapsed).put("snapshotAt",System.currentTimeMillis()).put("moduleLoaded",true)
-            .put("droppedDetailEvents",dropped.get()).put("shoulderDetailed",shoulder).put("aiDetailed",ai)
-            .put("atomicWorkbenchDroppedEvents",workbenchDropped.get())
-            .put("detailDelivery",deliveryJson())
-            .put("liftArcSuppressedEvents",LiftArcLog.suppressedEvents());
-        attachLauncherGrid(out);
-        JSONArray targets=new JSONArray();
-        for(Map.Entry<String,Counter> entry:counters.entrySet()){
-            Counter c=entry.getValue();Failures errors=c.failures();ErrorRecord registrationError=c.registrationError();
-            ErrorRecord last=errors.last==null?registrationError:errors.last;
-            JSONObject target=new JSONObject().put("id",entry.getKey()).put("target",c.target).put("registration",c.state)
-                .put("callbackCalls",c.hits.get()).put("callbackReturns",c.returned.get()).put("callbackThrows",errors.total)
-                .put("moduleCallbackThrows",errors.module).put("proceedChainThrows",errors.proceed)
-                .put("lastCallbackAt",c.lastHit).put("lastErrorAt",last==null?0:last.at)
-                .put("lastError",last==null?"":last.summary).put("lastErrorStack",last==null?"":last.stack)
-                .put("lastErrorSource",last==null?"":last.source.name()).put("lastErrorStackState",last==null?"NONE":last.stackState)
-                .put("businessResult","UNKNOWN: see feature witnesses; callback return is not functional success");
-            if(errors.first!=null)target.put("firstCallbackError",errorJson(errors.first));
-            if(errors.last!=null)target.put("lastCallbackError",errorJson(errors.last));
-            if(registrationError!=null)target.put("registrationError",errorJson(registrationError));
-            targets.put(target);
+            .put("processStartedElapsed",android.os.Process.getStartElapsedRealtime()).put("moduleLoadedElapsed",startedElapsed).put("snapshotAt",System.currentTimeMillis()).put("moduleLoaded",true);
+        Bundle extras=new Bundle();
+        extras.putLong("telemetryCapture",capture);
+        extras.putString("telemetrySession",deliverySession);
+        if(legacyProvider||requested){
+            out.put("diagnosticWriterState",FeatureSettings.diagnosticWriterState()).put("droppedDetailEvents",dropped.get()).put("shoulderDetailed",shoulder).put("aiDetailed",ai)
+                .put("atomicWorkbenchDroppedEvents",workbenchDropped.get())
+                .put("detailDelivery",deliveryJson())
+                .put("liftArcSuppressedEvents",LiftArcLog.suppressedEvents());
+            attachLauncherGrid(out);
+            JSONArray targets=new JSONArray();
+            for(Map.Entry<String,Counter> entry:counters.entrySet()){
+                Counter c=entry.getValue();Failures errors=c.failures();ErrorRecord registrationError=c.registrationError();
+                ErrorRecord last=errors.last==null?registrationError:errors.last;
+                JSONObject target=new JSONObject().put("id",entry.getKey()).put("target",c.target).put("registration",c.state)
+                    .put("callbackCalls",c.hits.get()).put("callbackReturns",c.returned.get()).put("callbackThrows",errors.total)
+                    .put("moduleCallbackThrows",errors.module).put("proceedChainThrows",errors.proceed)
+                    .put("lastCallbackAt",c.lastHit).put("lastErrorAt",last==null?0:last.at)
+                    .put("lastError",last==null?"":last.summary).put("lastErrorStack",last==null?"":last.stack)
+                    .put("lastErrorSource",last==null?"":last.source.name()).put("lastErrorStackState",last==null?"NONE":last.stackState)
+                    .put("businessResult","UNKNOWN: see feature witnesses; callback return is not functional success");
+                if(errors.first!=null)target.put("firstCallbackError",errorJson(errors.first));
+                if(errors.last!=null)target.put("lastCallbackError",errorJson(errors.last));
+                if(registrationError!=null)target.put("registrationError",errorJson(registrationError));
+                targets.put(target);
+            }
+            if("com.android.systemui".equals(pkg))out.put("qsClockDebug",ControlCenterHeaderHook.clockDebug);
+            extras.putString("snapshot",boundedSnapshot(out,targets));
+        }else{
+            out.put("snapshotKind","receipt");
+            extras.putString("snapshot",out.toString());
         }
-        if("com.android.systemui".equals(pkg))out.put("qsClockDebug",ControlCenterHeaderHook.clockDebug);
-        Bundle extras=new Bundle();extras.putString("snapshot",boundedSnapshot(out,targets));
         phase="event_encode";
         if(pendingPayload.isEmpty()){
             JSONArray events=new JSONArray();for(String[] e:pendingBatch){
@@ -236,6 +289,14 @@ final class HookTelemetry {
         extras.putString("events",pendingPayload);extras.putString("eventBatchId",pendingBatchId);extras.putLong("historyCutoff",historyCutoff);
         phase="provider_call";
         Bundle result=context.getContentResolver().call(Uri.parse("content://ls.augment.com.config"),"telemetry",null,extras);
+        if(result!=null&&result.getBoolean("ok")){
+            // Old providers lack the epoch. Retain their original snapshot and freshness contract.
+            if(result.getLong("telemetryEpoch",0)==0&&!legacyProvider){
+                legacyProvider=true;requestPublish(1000);
+            }
+            acceptedRegistration=revision;
+            if(requested)answeredCapture=capture;
+        }
         if(result!=null&&result.getLong("historyCutoff",0)>historyCutoff){
             historyCutoff=result.getLong("historyCutoff");
             if(startedWall<=historyCutoff){
@@ -247,7 +308,7 @@ final class HookTelemetry {
                 lastDropReason=lastPublishFailureReason=currentPublishFailureReason=lastPublishFailureType="";
                 lastPublishFailureDetail=lastPublishFailurePhase=lastPublishFailureCause=lastPublishFailureTrace="";
                 lastPublishProviderStage=firstPublishFailureType=firstPublishFailurePhase=firstPublishFailureCause=firstPublishFailureTrace="";
-                independentFailure="";lastPublished=0;requestPublish(1000);return;
+                independentFailure="";lastPublished=0;registration.incrementAndGet();answeredCapture=0;requestPublish(1000);return;
             }
         }
         phase="provider_reply";

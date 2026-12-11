@@ -11,13 +11,12 @@ import java.security.MessageDigest;
 final class DiagnosticEvidenceStore {
     static final String STORE = "diagnostic-evidence-v1";
     private DiagnosticEvidenceStore() { }
-    static void record(Context context, int uid, int pid, String key, String value, Bundle extras) {
+    static boolean record(Context context, int uid, int pid, String key, String value, Bundle extras) {
         try {
-            android.content.SharedPreferences prefs=context.getSharedPreferences(STORE,0);
-            if(!prefs.contains(key)&&prefs.getAll().size()>=DiagnosticWritePolicy.MAX_KEYS)return;
+
             String version=extras==null?"":extras.getString("moduleVersion","");
             String process=extras==null?"":extras.getString("process","");
-            if(version.length()>100||process.length()>180)return;
+            if(version.length()>100||process.length()>180)return false;
             long observed=extras==null?0:extras.getLong("observedAt",0);
             long elapsed=extras==null?0:extras.getLong("observedElapsed",0);
             JSONObject out=new JSONObject().put("valueDigest",digest(value))
@@ -25,12 +24,30 @@ final class DiagnosticEvidenceStore {
                     .put("pid",pid).put("boot",RuntimeEnvironment.bootCount(context))
                     .put("observedAt",observed).put("observedElapsed",elapsed)
                     .put("receivedAt",System.currentTimeMillis()).put("receivedElapsed",SystemClock.elapsedRealtime());
-            prefs.edit().putString(key,out.toString()).apply();
-        } catch(Exception ignored) { /* Diagnostic metadata cannot change feature behavior. */ }
+            if(LiveDiagnosticValues.owns(key))LiveDiagnosticValues.put(key,value,out.toString());
+            else {
+                android.content.SharedPreferences prefs=context.getSharedPreferences(STORE,0);
+                if(!prefs.contains(key)&&prefs.getAll().size()>=DiagnosticWritePolicy.MAX_KEYS)return false;
+                prefs.edit().putString(key,out.toString()).apply();
+            }
+            return true;
+        } catch(Exception ignored) { return false; }
+    }
+    static void materializeCompetitive(Context context) {
+        synchronized(LogHistory.LOCK){
+            Bundle observation=TelemetryCapture.competitiveReceipt();
+            if(observation==null)return;
+            String value=observation.getString("value","");
+            if(!value.equals(LiveDiagnosticValues.read(CompetitiveKeyOptions.READY)))
+                record(context,1000,observation.getInt("pid",-1),CompetitiveKeyOptions.READY,value,observation);
+        }
+    }
+    static String metadata(Context context,String key) {
+        return LiveDiagnosticValues.owns(key)?LiveDiagnosticValues.evidence(key):context.getSharedPreferences(STORE,0).getString(key,"{}");
     }
     static JSONObject describe(Context context,String key,String value,java.util.Map<Integer,String> live) {
         try {
-            JSONObject record=new JSONObject(context.getSharedPreferences(STORE,0).getString(key,"{}"));
+            JSONObject record=new JSONObject(metadata(context,key));
             int pid=record.optInt("pid",-1);String process=record.optString("process");
             boolean alive=live.containsKey(pid)&&(process.equals(live.get(pid))
                     ||("system".equals(process)&&"system_server".equals(live.get(pid))));
@@ -46,7 +63,7 @@ final class DiagnosticEvidenceStore {
     /** A recent Binder-attributed observation, without claiming a separate PID liveness check. */
     static boolean matchesRecentSource(Context context,String key,String value,String process,int uid,int expectedPid,long maxAge) {
         try {
-            JSONObject record=new JSONObject(context.getSharedPreferences(STORE,0).getString(key,"{}"));
+            JSONObject record=new JSONObject(metadata(context,key));
             long now=SystemClock.elapsedRealtime(),wall=System.currentTimeMillis();
             long observed=record.optLong("observedElapsed"),received=record.optLong("receivedElapsed"),receivedAt=record.optLong("receivedAt");
             int boot=RuntimeEnvironment.bootCount(context);

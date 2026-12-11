@@ -48,6 +48,10 @@ final class ModuleAbout {
         action(ui,community,"贡献者","",view->activity.startActivity(new Intent(activity,ContributorsActivity.class)));
         community.addView(ui.divider(),new LinearLayout.LayoutParams(-1,ui.dp(1)));
         action(ui,community,"支持","",view->activity.startActivity(new Intent(activity,SupportActivity.class)));
+        for (String route : new String[]{"feedback_bug", "feedback_idea"}) {
+            community.addView(ui.divider(), new LinearLayout.LayoutParams(-1, ui.dp(1)));
+            action(ui, community, ModuleHierarchy.title(route), "", view -> ModuleNavigation.open(activity, route));
+        }
         parent.addView(community,ui.margins(0,0,0,12));
 
         LinearLayout legal = ui.card();
@@ -91,6 +95,8 @@ final class ModuleAbout {
         row.setPadding(0, ui.dp(4), 0, ui.dp(4));
         ImageView icon=new ImageView(ui.activity);
         if("开发者".equals(title)){icon.setImageResource(R.drawable.avatar_liligit1815);icon.setBackground(ui.round(Color.TRANSPARENT,20));icon.setClipToOutline(true);}
+        else if ("Bug 反馈".equals(title)) icon.setImageDrawable(new GlassIcon("bug", ui.accent));
+        else if ("功能建议".equals(title)) icon.setImageDrawable(new GlassIcon("bulb", ui.accent));
         else icon.setImageDrawable(new GlassIcon("贡献者".equals(title)?"people":"支持".equals(title)?"heart":"用户协议".equals(title)?"document":"shield",ui.accent));
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);row.addView(icon,new LinearLayout.LayoutParams(ui.dp(26),ui.dp(26)));
         TextView label=ui.text(title,15,ui.text,true);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.leftMargin=ui.dp(14);row.addView(label,lp);

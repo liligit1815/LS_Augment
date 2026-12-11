@@ -70,10 +70,11 @@ final class LiveWorkspace {
     long rpcSequence;
     android.os.IBinder channel;
     String exitReason="工作区归还";
+    boolean manualExitRequested;
     final SideSlots slots = new SideSlots();
     volatile int visibleSlots = SideSlots.DEFAULT_COUNT;
     int previewWidth, previewHeight, layoutInset;
-    boolean nativeReflow=true;
+    boolean nativeReflow=true,zoomDraw;
     Intent layoutRestart;
     volatile boolean ready, closing, closed;
     android.animation.ValueAnimator chromeMotion;
@@ -406,7 +407,7 @@ final class LiveWorkspace {
                     if(code==96){WorkspaceRoutes.hostRoute(LiveWorkspace.this,data);return;}
                     if (code == 97) retireSlot(data.getInt("slot"), data.getInt("removed"));
                     if (code == 98 && !closing) {
-                        if("息屏暂挂".equals(data.getString("recoveryReason"))){
+                        if(!manualExitRequested && "息屏暂挂".equals(data.getString("recoveryReason"))){
                             WorkspaceWake.remember(LiveWorkspace.this);exitReason="息屏暂挂";
                         }
                         startRecovery(() -> {});
@@ -419,7 +420,7 @@ final class LiveWorkspace {
                     throw new IllegalStateException("系统与界面的工作区布局不一致");
                 homeBackdropAvailable=result.getBoolean("homeBackdropAvailable");
                 leftSide=result.getBoolean("left",leftSide);
-                nativeReflow=result.getBoolean("mainReflow");
+                nativeReflow=result.getBoolean("mainReflow");zoomDraw=result.getBoolean("zoomDraw");
                 geometry=WorkspaceLayout.create(logical.width(),logical.height(),Shell.context.getResources().getDisplayMetrics().density,leftSide,visibleSlots,layoutInset,nativeReflow);
                 previewWidth=geometry.sideWidth;previewHeight=geometry.railHeight;
                 call(taskView,"setObscuredTouchRect",new Rect(0,0,previewWidth,previewHeight));
@@ -482,7 +483,12 @@ final class LiveWorkspace {
         try{
             if(channel!=null)WorkspaceChannel.command(channel,owner,intent);
             else Shell.context.sendBroadcast(intent,null,delivery.toBundle());
-        }catch(android.os.RemoteException unavailable){fail("系统服务交接通道中断："+unavailable);return;}
+        }catch(android.os.RemoteException unavailable){
+            channel=null;
+            if(!"end".equals(action)){fail("系统服务交接通道中断："+unavailable);return;}
+            // Keep the same authenticated owner, sequence and reply for an idempotent return.
+            Shell.context.sendBroadcast(intent,null,delivery.toBundle());
+        }
         main.postDelayed(() -> {
             if (!answered[0] && !closed) {
                 answered[0] = true;
@@ -601,24 +607,30 @@ final class LiveWorkspace {
     void zoom(boolean enter,Runnable done){
         long ticket=fence.begin();input.acquire(()->{
             if(!fence.current(ticket))return;
-            long starts=android.os.SystemClock.uptimeMillis()+48;
-            chromeMotion=android.animation.ValueAnimator.ofFloat(enter?0:1,enter?1:0);
-            chromeMotion.setDuration(300);chromeMotion.setStartDelay(48);
-            chromeMotion.setInterpolator(new android.view.animation.PathInterpolator(.34f,.69f,.1f,1));
-            chromeMotion.addUpdateListener(a->{
-                if(!fence.current(ticket))return;
-                try{float value=(Float)a.getAnimatedValue();fadeWindow(panel,value);fadeWindow(quickBar.bar,value);}
-                catch(RuntimeException e){fail("顶区转场失败："+e);}
-            });
-            Bundle b=new Bundle();b.putLong("starts",starts);
-            if(enter){b.putParcelable("entryStage",entry.surface);b.putIntArray("entrySlots",slots.snapshot());}
-            chromeMotion.start();
-            rpc(enter?"enterZoom":"exitZoom",b,result->{
-                if(!fence.current(ticket))return;
-                chromeMotion.cancel();chromeMotion=null;fadeWindow(panel,enter?1:0);fadeWindow(quickBar.bar,enter?1:0);
-                if(!enter){fence.complete(ticket);done.run();return;}
-                releaseStepInput(()->{if(fence.complete(ticket))done.run();});
-            });
+            if(zoomDraw){
+                Bundle prepare=new Bundle();prepare.putBoolean("enter",enter);
+                rpc("prepareZoom",prepare,result->{if(fence.current(ticket))animateZoom(enter,ticket,done);});
+            }else animateZoom(enter,ticket,done);
+        });
+    }
+    private void animateZoom(boolean enter,long ticket,Runnable done){
+        long starts=android.os.SystemClock.uptimeMillis()+48;
+        chromeMotion=android.animation.ValueAnimator.ofFloat(enter?0:1,enter?1:0);
+        chromeMotion.setDuration(300);chromeMotion.setStartDelay(48);
+        chromeMotion.setInterpolator(new android.view.animation.PathInterpolator(.34f,.69f,.1f,1));
+        chromeMotion.addUpdateListener(a->{
+            if(!fence.current(ticket))return;
+            try{float value=(Float)a.getAnimatedValue();fadeWindow(panel,value);fadeWindow(quickBar.bar,value);}
+            catch(RuntimeException e){fail("顶区转场失败："+e);}
+        });
+        Bundle b=new Bundle();b.putLong("starts",starts);
+        if(enter){b.putParcelable("entryStage",entry.surface);b.putIntArray("entrySlots",slots.snapshot());}
+        chromeMotion.start();
+        rpc(enter?"enterZoom":"exitZoom",b,result->{
+            if(!fence.current(ticket))return;
+            chromeMotion.cancel();chromeMotion=null;fadeWindow(panel,enter?1:0);fadeWindow(quickBar.bar,enter?1:0);
+            if(!enter){fence.complete(ticket);done.run();return;}
+            releaseStepInput(()->{if(fence.complete(ticket))done.run();});
         });
     }
     ActivityManager.RunningTaskInfo info(int id) {
@@ -1353,7 +1365,8 @@ final class LiveWorkspace {
     void fail(String message) { layoutRestart=null;StepRuntime.diagnostic("WORKSPACE_FAILURE",message);log(message); close("异常退出并归还原任务"); }
     void close(String reason) {
         if (closing || closed) return;
-        exitReason=reason;
+        if("手动退出工作区".equals(reason))manualExitRequested=true;
+        exitReason=manualExitRequested?"手动退出工作区":reason;
         log(reason);
         homeExit="桌面暂挂".equals(reason);
         if(quickBar!=null){exitPage=quickBar.deck.savedPage();exitTopFace=quickBar.upper!=null && quickBar.upper.visible;}

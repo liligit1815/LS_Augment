@@ -23,6 +23,16 @@ final class TargetReflection {
         }
         throw new NoSuchMethodException(type.getName()+"."+name);
     }
+    static Method instanceMethod(Class<?> type,String name,Class<?> result,Class<?>... arguments) throws NoSuchMethodException {
+        for(Class<?> parent=type;parent!=null;parent=parent.getSuperclass()){
+            Method method;
+            try{method=parent.getDeclaredMethod(name,arguments);}catch(NoSuchMethodException missing){continue;}
+            if(Modifier.isStatic(method.getModifiers()) || method.getReturnType()!=result)break;
+            method.setAccessible(true);
+            return method;
+        }
+        throw new NoSuchMethodException(type.getName()+"."+name);
+    }
     static Object field(Object owner,String name) throws ReflectiveOperationException {
         for(Class<?> c=owner instanceof Class?(Class<?>)owner:owner.getClass();c!=null;c=c.getSuperclass())
             try{Field f=c.getDeclaredField(name);f.setAccessible(true);return f.get(owner instanceof Class?null:owner);}

@@ -41,7 +41,13 @@ final class StepMaterial {
     static void slot(Button cell,boolean empty){
         cell.setPadding(0,0,0,0);
         cell.setText(empty?"＋":"");cell.setTextSize(34);cell.setTextColor(ink(cell.getContext()));
-        if(empty)cell.setBackground(glass(cell.getContext(),true,0));else cell.setBackgroundColor(Color.TRANSPARENT);
+        if(empty){
+            GradientDrawable fill=glass(cell.getContext(),true,0);
+            int[] colors=fill.getColors();
+            for(int i=0;i<colors.length;i++)colors[i]|=0xff000000;
+            fill.setColors(colors);
+            cell.setBackground(fill);
+        }else cell.setBackgroundColor(Color.TRANSPARENT);
     }
     static TextView label(Context c,String text,float sp,boolean bold){
         TextView v=new TextView(c);v.setText(text);v.setTextColor(ink(c));v.setTextSize(sp);

@@ -172,6 +172,18 @@ public final class ConfigSnapshot {
                 if (normalized == null || (!normalized.equals(value) && !legacyLabel && !legacyFanLevel && !retiredSheetMode)) return invalid("value_invalid;line="+i);
                 values.put(key, legacyFanLevel || retiredSheetMode ? normalized : value);
             }
+            // Before the display options, snapshots had either only LyricInfo or none of the four.
+            if (Collections.disjoint(values.keySet(), IslandSceneRegistry.APPEARANCE)) {
+                for (String key : IslandSceneRegistry.APPEARANCE)
+                    values.put(key, ConfigSchema.runtimeDefaults().get(key));
+            }
+            if (!values.containsKey(IslandSceneRegistry.LYRIC_HIGHLIGHT) && !values.containsKey(IslandSceneRegistry.LYRIC_SCROLL)
+                    && !values.containsKey(IslandSceneRegistry.LYRIC_SECONDARY)) {
+                values.putIfAbsent(IslandSceneRegistry.LYRIC_INFO, "0");
+                values.put(IslandSceneRegistry.LYRIC_HIGHLIGHT, "0");
+                values.put(IslandSceneRegistry.LYRIC_SCROLL, "0");
+                values.put(IslandSceneRegistry.LYRIC_SECONDARY, "0");
+            }
             // These two entry parameters were added together. Older signed snapshots
             // keep their original bytes/checksum and receive only the unchanged 100% defaults.
             boolean hasEntryArea = values.containsKey(AtomicWorkbenchConfig.TRIGGER_AREA_SCALE);

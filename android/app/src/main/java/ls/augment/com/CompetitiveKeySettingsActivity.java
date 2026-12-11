@@ -175,9 +175,12 @@ public final class CompetitiveKeySettingsActivity extends Activity {
                 CompetitiveKeySettingsActivity page=session.owner.get();if(page!=null&&!page.isDestroyed())Toast.makeText(page,result.message,Toast.LENGTH_LONG).show();
             });}});
     }
-    @Override protected void onResume(){super.onResume();diagnostics=getSharedPreferences(AppConfig.DIAGNOSTICS,0);diagnostics.registerOnSharedPreferenceChangeListener(diagnosticListener);refreshStatus();
+    private final Runnable checkVisibleReadiness=new Runnable(){
+        public void run(){refreshStatus();main.postDelayed(this,15000);}
+    };
+    @Override protected void onResume(){super.onResume();diagnostics=getSharedPreferences(AppConfig.DIAGNOSTICS,0);diagnostics.registerOnSharedPreferenceChangeListener(diagnosticListener);refreshStatus();main.postDelayed(checkVisibleReadiness,5000);
         if(!session.failure.isEmpty())Toast.makeText(this,session.failure,Toast.LENGTH_LONG).show();}
-    @Override protected void onPause(){flush();if(diagnostics!=null)diagnostics.unregisterOnSharedPreferenceChangeListener(diagnosticListener);super.onPause();}
+    @Override protected void onPause(){main.removeCallbacks(checkVisibleReadiness);flush();if(diagnostics!=null)diagnostics.unregisterOnSharedPreferenceChangeListener(diagnosticListener);super.onPause();}
     @Override public Object onRetainNonConfigurationInstance(){session.expanded=parameters.getVisibility()==View.VISIBLE;return session;}
     @Override protected void onSaveInstanceState(Bundle state){Bundle draft=new Bundle(),raw=new Bundle();for(Map.Entry<String,String> item:session.draft.entrySet())draft.putString(item.getKey(),item.getValue());
         for(Map.Entry<String,String> item:session.rawShell.entrySet())raw.putString(item.getKey(),item.getValue());state.putBundle("draft",draft);state.putBundle("raw",raw);state.putBoolean("expanded",parameters.getVisibility()==View.VISIBLE);super.onSaveInstanceState(state);}

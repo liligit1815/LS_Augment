@@ -11,6 +11,22 @@ spec = importlib.util.spec_from_file_location('panel_fixture', ROOT / 'tools/tes
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 files = dict(fixture.FILES)
+files['android/telecom/TelecomManager.java']='''package android.telecom;
+public class TelecomManager {
+ public boolean active,denyQuery,denyShow;public int queries,showAttempts,opens;
+ public boolean isInCall(){queries++;if(denyQuery)throw new SecurityException();return active;}
+ public void showInCallScreen(boolean dialpad){showAttempts++;if(denyShow)throw new SecurityException();opens++;}
+}'''
+files['android/Manifest.java']='package android;public class Manifest{public static class permission{public static final String READ_PHONE_STATE="android.permission.READ_PHONE_STATE";}}'
+files['android/content/pm/PackageManager.java']='package android.content.pm;public class PackageManager{public static final int PERMISSION_GRANTED=0,PERMISSION_DENIED=-1;}'
+files['android/content/Context.java']='''package android.content;
+public class Context {
+ public android.telecom.TelecomManager telecom=new android.telecom.TelecomManager();
+ public Intent launched;public int launches,permission=android.content.pm.PackageManager.PERMISSION_GRANTED;
+ public int checkSelfPermission(String name){if(!android.Manifest.permission.READ_PHONE_STATE.equals(name))throw new AssertionError(name);return permission;}
+ public <T>T getSystemService(Class<T> t){return t.cast(telecom);}
+ public void startActivity(Intent i){launched=i;launches++;}
+}'''
 files['android/content/Intent.java']='package android.content;public class Intent{}'
 files['com/zte/feature/dynamicisland/DynamicPermanentIsland.java'] = '''package com.zte.feature.dynamicisland;
 public class DynamicPermanentIsland extends android.view.View {
@@ -29,12 +45,13 @@ public class PermanentIslandManager {
  public static class Animation {public Factory mPermanentAnimation;public int closes;Animation(Callback c){mPermanentAnimation=new Factory(c);}
   public void startPermanentPanelCloseAnimation(DynamicPermanentIsland i,boolean r,boolean d){closes++;mPermanentAnimation.mCallback.onPermanentIslandPanelCloseAnimationStart();}}
  public View mDynamicIslandPanelRoot,mDynamicIslandRoot=new View();
+ public ViewGroup mDynamicPermanentContainer=new ViewGroup();public View mDynamicPanelBg=new View();public DynamicPermanentIsland mCallIsland,mFlashlightIsland;
  public ViewGroup mDynamicPanelContainer=new ViewGroup();public Object mWindowManager=new Object(),mParams=new Object();
  public boolean mDynamicPanelShowing,mDynamicPanelClosing,mAnimProcessing,mPriorityProcessing,mOnKeyguard,throttled;
  public DynamicPermanentIsland selected=new DynamicPermanentIsland(),mTempIsland;
  public Animation mDynamicAnimation;public int opens,originalClicks,originalEnds,heights;
  public DynamicPermanentIsland getPermanentIsland(){return selected;}
- public boolean forceNotClick(){return throttled;}
+ public int throttleChecks;public boolean forceNotClick(){throttleChecks++;return throttled;}
  public void onClick(){originalClicks++;}
  public void onLongClick(){showPermanentPanelIsland();}
  public void showPermanentPanelIsland(){if(mAnimProcessing||mPriorityProcessing||mDynamicPanelShowing)return;
@@ -76,15 +93,17 @@ class AugmentModule {
 }'''
 files['ls/augment/com/hook/FeatureRuntimeLog.java'] = '''package ls.augment.com.hook;
 class FeatureRuntimeLog {static void event(String s,String d){}static String failure(Throwable e){return e.toString();}}'''
+files['ls/augment/com/hook/DuoNotificationCards.java']='package ls.augment.com.hook;class DuoNotificationCards{static Object selected;static int opens;static boolean expandOrdinarySelection(Object m){if(selected!=m)return false;opens++;return true;}}'
 source = (SOURCE / 'NativeIslandScenes.java').read_text('utf-8')
 methods = '\n'.join(fixture.method(source, marker) for marker in (
-    'private static int installPanelClicks(', 'private boolean preparePanelExpansion(', 'private void closeOrdinaryPanel('))
+    'private static int installPanelClicks(', 'private boolean tryOpenCallScreen(', 'private boolean preparePanelExpansion(', 'private void closeOrdinaryPanel('))
+methods += '\n'+source[source.index('    private static final java.util.regex.Pattern CALL_TIMER'):source.index('    private static void installCallText')]
 files['ls/augment/com/hook/NativeIslandScenes.java'] = '''package ls.augment.com.hook;
-import java.lang.reflect.*;import android.view.*;import android.content.Intent;import ls.augment.com.NativeIslandSceneOptions;import static ls.augment.com.hook.SystemUiAdapter.*;
+import java.lang.reflect.*;import android.view.*;import android.Manifest;import android.content.Intent;import android.content.pm.PackageManager;import android.telecom.TelecomManager;import ls.augment.com.NativeIslandSceneOptions;import static ls.augment.com.hook.SystemUiAdapter.*;
 class NativeIslandScenes {
  static final ThreadLocal<Boolean> sourceClick=ThreadLocal.withInitial(()->false);
  static final String OEM="com.zte.feature.dynamicisland.";static NativeIslandScenes selected;
- final Object permanent;final Method visibleState;Object completed;boolean enabled=true,closed;int changed;String diagnostic;
+ final android.content.Context context=new android.content.Context();final Object permanent;final Method visibleState;Object completed;boolean enabled=true,closed;int changed;String diagnostic;
  NativeIslandScenes(com.zte.feature.dynamicisland.PermanentIslandManager m)throws Exception{
   permanent=m;completed=m.selected;visibleState=m.selected.getClass().getMethod("visible",int.class);selected=this;}
  boolean usable(){return selected==this&&enabled&&!closed;}
@@ -113,7 +132,55 @@ public class TestNativePanelEntry {
   void click()throws Throwable{module.run(manager,"onClick");}
   void show()throws Throwable{module.run(manager,"showPermanentPanelIsland");}
   void end(){manager.end(manager.selected);}}
+ static class StockCall extends com.zte.feature.dynamicisland.islands.CallIsland {
+  final Intent source;int requests;
+  StockCall(Intent source){this.source=source;}
+  public Intent createIntent(){requests++;return source;}
+ }
+ static Fixture ordinaryCall(StockCall call)throws Exception{
+  Fixture f=new Fixture();f.manager.mDynamicPanelBg=null;f.scenes.completed=null;
+  f.manager.selected=call;f.manager.mCallIsland=call;f.scenes.context.telecom.active=true;return f;
+ }
+ static void checkCallFallback()throws Throwable{
+  for(String failure:new String[]{"permission","query","show","no_call","no_service"}){
+   StockCall call=new StockCall(new Intent());Fixture f=ordinaryCall(call);
+   android.content.Context context=f.scenes.context;android.telecom.TelecomManager telecom=context.telecom;
+   switch(failure){
+    case "permission":context.permission=android.content.pm.PackageManager.PERMISSION_DENIED;break;
+    case "query":telecom.denyQuery=true;break;
+    case "show":telecom.denyShow=true;break;
+    case "no_call":telecom.active=false;break;
+    case "no_service":context.telecom=null;break;
+   }
+   f.click();
+   check(context.launched==call.source&&context.launches==1&&call.requests==1,"exact native call source once: "+failure);
+   check(f.manager.originalClicks==0&&f.manager.throttleChecks==1&&telecom.opens==0,"single guarded fallback: "+failure);
+   int expectedQueries=failure.equals("permission")||failure.equals("no_service")?0:1;
+   check(telecom.queries==expectedQueries&&telecom.showAttempts==(failure.equals("show")?1:0),"telecom attempts: "+failure);
+   f.manager.throttled=true;f.click();f.manager.throttled=false;f.manager.mOnKeyguard=true;f.click();
+   f.manager.mOnKeyguard=false;f.manager.selected.mCurState=0;f.click();
+   check(call.requests==1&&context.launches==1&&telecom.queries==expectedQueries,"throttled, locked or hidden fallback: "+failure);
+  }
+  StockCall call=new StockCall(null);Fixture f=ordinaryCall(call);
+  f.scenes.context.permission=android.content.pm.PackageManager.PERMISSION_DENIED;f.click();
+  check(call.requests==1&&f.scenes.context.launches==0&&f.manager.originalClicks==0,"missing native source safely consumes click");
+  call=new StockCall(new Intent());f=ordinaryCall(call);f.click();
+  check(f.scenes.context.telecom.opens==1&&call.requests==0&&f.scenes.context.launches==0,"successful telecom route has no second launch");
+  f=new Fixture();f.manager.mDynamicPanelBg=null;f.scenes.completed=null;
+  Intent source=new Intent();
+  f.manager.selected=new DynamicPermanentIsland(){public Intent createIntent(){return source;}};
+  f.scenes.context.permission=android.content.pm.PackageManager.PERMISSION_DENIED;f.click();
+  check(f.scenes.context.launches==0,"unknown unrelated scene does not get a source route");
+  f.manager.mCallIsland=f.manager.selected;f.click();
+  check(f.scenes.context.launched==source,"manager-identified call with different OEM class falls back to its own intent");
+ }
  public static void main(String[] args)throws Throwable {
+  checkCallFallback();
+  check("00:26".equals(NativeIslandScenes.callTimer("00:26 callState: 3")),"compact phone text leaked callState");
+  check("1:02:59".equals(NativeIslandScenes.callTimer("1:02:59  callState: 12")),"hour-long call truncated");
+  for(String label:new String[]{"00:26","00:26 来电","联系人 callState: 3","01:99 callState: 3","正在通话", ""})
+   check(label.equals(NativeIslandScenes.callTimer(label)),"native label modified");
+  check(NativeIslandScenes.callTimer(null)==null,"null timer changed");
   SceneManager raw=new SceneManager();raw.showPermanentPanelIsland();boolean crashed=false;
   try{raw.end(raw.selected);}catch(NullPointerException expected){crashed=true;}
   check(crashed,"reported null-root close reproduced without the fix");
@@ -149,6 +216,21 @@ public class TestNativePanelEntry {
   check(foreign.originalClicks==1&&!IslandPanelGuard.owns(foreign,foreign.selected),"other manager untouched");
   f=new Fixture();f.manager.mDynamicIslandPanelRoot=new View();f.click();f.end();
   check(f.manager.originalEnds==1&&f.manager.mDynamicIslandPanelRoot.visibility==View.GONE,"real fullscreen root retains native close");
+  f=new Fixture();f.manager.mDynamicPanelBg=null;f.click();check(f.manager.opens==1 && f.manager.throttleChecks==1,"ordinary panel consumed native throttle twice");
+  f=new Fixture();f.manager.mDynamicPanelBg=null;DuoNotificationCards.selected=f.manager;f.click();
+  check(DuoNotificationCards.opens==1 && f.manager.throttleChecks==0,"owned notification lost its own click throttle");
+  f=new Fixture();f.manager.mDynamicPermanentContainer=null;f.click();check(f.manager.originalClicks==0&&f.manager.opens==0,"detached compact container click deferred");
+  f=new Fixture();f.manager.mDynamicPanelBg=null;f.scenes.completed=null;f.manager.mCallIsland=f.manager.selected;f.scenes.context.telecom.active=true;f.click();
+  check(f.manager.originalClicks==0&&f.scenes.context.telecom.opens==1,"ordinary phone click with absent background returns to call");
+  f.manager.throttled=true;f.click();f.manager.throttled=false;f.manager.mOnKeyguard=true;f.click();f.manager.mOnKeyguard=false;f.manager.selected.mCurState=0;f.click();
+  check(f.scenes.context.telecom.opens==1,"throttled, locked or hidden call was opened");
+  f=new Fixture();f.manager.mDynamicPanelBg=null;f.scenes.completed=null;
+  f.manager.selected=new com.zte.feature.dynamicisland.islands.RecorderIsland(){public Intent createIntent(){return new Intent();}};f.click();
+  check(f.scenes.context.launches==1 && f.manager.originalClicks==0,"known scene could not open its native source");
+  f=new Fixture();f.click();old=f.manager.selected;IslandPanelGuard.withdrawing(f.manager,old);f.manager.selected=new DynamicPermanentIsland();
+  f.manager.end(old);f.end();check(f.manager.originalEnds==0&&f.manager.heights==1 && !f.manager.mDynamicPanelShowing,"replacement after withdrawal reached null-root OEM callback");
+  f=new Fixture();f.click();old=f.manager.selected;IslandPanelGuard.withdrawing(f.manager,old);f.manager.selected=new DynamicPermanentIsland();
+  f.manager.selected.panel=null;f.manager.end(old);f.end();check(f.manager.originalEnds==0&&f.manager.heights==1,"detached replacement hit original null-root close");
   for(String name:new String[]{"RecorderIsland","FlashlightIsland","CountDownIsland","MediaIsland","CallIsland","FaceDetectIsland","MeetingIsland","AIIsland","AIMemIsland","ChildRecorder"}) {
    f=new Fixture();f.manager.selected=(DynamicPermanentIsland)Class.forName("com.zte.feature.dynamicisland.islands."+name).getConstructor().newInstance();
    f.scenes.completed=null;f.module.run(f.manager,"onLongClick");
@@ -188,6 +270,9 @@ with tempfile.TemporaryDirectory(prefix='duo-native-panel-entry-') as folder:
     for before, after, expected in [
         ('if (owner.preparePanelExpansion(owner.permanent)) {', 'if (true) {', 'scene route must register ownership'),
         ('if (owner != null && !owner.preparePanelExpansion(chain.getThisObject())) return null;', '', 'OEM show entry including long press is also protected'),
+        ('context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED',
+         'false', 'exact native call source once: permission'),
+        ('catch (SecurityException denied)', 'catch (IllegalArgumentException denied)', 'exact native call source once: query'),
     ]:
         assert before in original
         path.write_text(original.replace(before, after, 1), 'utf-8')

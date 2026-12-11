@@ -90,10 +90,27 @@ final class IslandPanelGuard {
         return record!=null && record.manager.get()==owner && !record.ended && record.statusBar!=null
                 && record.statusBar.bar.get()!=null && record.statusBar.bar.get()==field(owner,"mPhoneStatusBarView");
     }
+    private static boolean adoptReplacement(Object owner,Object island) throws ReflectiveOperationException {
+        if(island==null || !NativeIslandPanelCompat.ordinary(owner) || call(owner,"getPermanentIsland")!=island)return false;
+        for(Ownership previous:OWNERS.values()){
+            if(previous.manager.get()==owner && previous.withdrawing && !previous.ended){
+                // The animation factory can report the replacement after the old selection is withdrawn.
+                if(!prepare(owner,island,null)){
+                    // Withdrawal can remove the replacement view before the factory delivers its end.
+                    // Only the selected successor of our known ordinary animation owns this close.
+                    OWNERS.put(island,new Ownership(owner,null,null));
+                    event("ISLAND_PANEL_BRANCH","replacement_close_only",owner,island);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
     static void closeStarted(Object owner) {
         try {
             Object island=call(owner,"getPermanentIsland");
             Ownership record=OWNERS.get(island);
+            if(record==null && adoptReplacement(owner,island))record=OWNERS.get(island);
             if(record!=null && record.manager.get()==owner && !record.ended && NativeIslandPanelCompat.ordinary(owner))
                 IslandPanelStatusBar.restore(owner,record.statusBar,false);
         } catch(ReflectiveOperationException | RuntimeException failure) {
@@ -115,6 +132,10 @@ final class IslandPanelGuard {
     }
     static boolean close(Object owner,Object island,boolean remove,boolean disposable,String source) {
         Ownership record=OWNERS.get(island);
+        if(record==null){
+            try{if(adoptReplacement(owner,island))record=OWNERS.get(island);}
+            catch(ReflectiveOperationException failure){event("ISLAND_PANEL_CAPABILITY","replacement_lookup_failed",owner,island);}
+        }
         if(record==null || record.manager.get()!=owner) {
             event("ISLAND_PANEL_BRANCH",source+":native_unowned",owner,island);return false;
         }
@@ -130,6 +151,12 @@ final class IslandPanelGuard {
         if(handled){
             // A stale scene must not reveal the status bar underneath a newly opened panel.
             if(selected)IslandPanelStatusBar.restore(owner,record.statusBar,true);
+            if(!selected && record.withdrawing){
+                try{
+                    Object next=call(owner,"getPermanentIsland");
+                    if(next!=null && next!=island && OWNERS.get(next)==null)adoptReplacement(owner,next);
+                }catch(ReflectiveOperationException failure){event("ISLAND_PANEL_CAPABILITY","replacement_lookup_failed",owner,island);}
+            }
             record.ended=true;
             if(record.statusBar!=null)record.statusBar.ended=true;
         }

@@ -32,7 +32,14 @@ public final class CompetitiveKeyHook {
     //noinspection StaticFieldLeak
     private static volatile Context attached;
     private static volatile Object gameOwner;
-    private static int routeCount;private static boolean listenerInstalled,heartbeatInstalled;
+    private static int routeCount;private static boolean listenerInstalled;
+    private static volatile Bundle readiness;
+    static Bundle readiness(){return readiness;}
+    static void publishLegacyReadiness(){
+        Context context=attached;
+        if(context!=null)FeatureSettings.diagnostic(context,CompetitiveKeyOptions.READY,
+                BuildConfig.VERSION_CODE+";routes="+routeCount+";pid="+Process.myPid()+";at="+System.currentTimeMillis());
+    }
     private CompetitiveKeyHook(){}
 
     public static int install(AugmentModule module,ClassLoader loader){
@@ -80,14 +87,15 @@ public final class CompetitiveKeyHook {
     private static synchronized void attach(Context context){
         if(context==null||Process.myUid()!=Process.SYSTEM_UID)return;
         attached=context;
-        FeatureSettings.diagnostic(context,CompetitiveKeyOptions.READY,
-                BuildConfig.VERSION_CODE+";routes="+routeCount+";pid="+Process.myPid()+";at="+System.currentTimeMillis());
+        if(readiness==null||readiness.getInt("competitiveRoutes",-1)!=routeCount){
+            Bundle report=new Bundle();report.putInt("competitiveRoutes",routeCount);
+            report.putInt("competitiveBuild",BuildConfig.VERSION_CODE);
+            readiness=report;
+        }
         if(!listenerInstalled){listenerInstalled=FeatureSettings.addSnapshotListener(context,()->{
             record(context,FeatureSettings.enabled(context,CompetitiveKeyOptions.ENABLED)?"已接管竞技键":"已关闭");
         });}
-        if(!heartbeatInstalled&&Looper.getMainLooper()!=null){heartbeatInstalled=true;
-            Handler main=new Handler(Looper.getMainLooper());main.postDelayed(new Runnable(){public void run(){
-                attach(attached);main.postDelayed(this,15000);}},15000);}
+
     }
 
     private static void execute(Context context,int user,long when,boolean up,ConfigSnapshot requested){

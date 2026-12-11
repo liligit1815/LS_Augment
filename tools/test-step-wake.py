@@ -19,7 +19,7 @@ class StepRuntime {
  static class Shell {static Queue main=new Queue();static Context context=new Context();}
 }
 class LiveWorkspace {
- static LiveWorkspace current;static int opens;boolean ready=true,closed,renewable=true,closing,leftSide;Object quickUser=0,reportTo;String session="s",exitReason="";
+ static LiveWorkspace current;static int opens;boolean ready=true,closed,renewable=true,closing,leftSide,manualExitRequested;Object quickUser=0,reportTo;String session="s",exitReason="";
  static boolean running(){return current!=null&&!current.closed;}
  void close(String reason){closing=true;exitReason=reason;}
  static void open(Object reply,Intent i){opens++;current=new LiveWorkspace();}
@@ -32,6 +32,7 @@ public class WakeCases {
   LiveWorkspace h=reset();WorkspaceWake.remember(h);h.closed=true;WorkspaceWake.awaken();check(LiveWorkspace.opens==0&&!WorkspaceWake.reading,"locked phone never opens Step");
   StepRuntime.unlocked=true;WorkspaceWake.awaken();returned();check(LiveWorkspace.opens==1&&WorkspaceWake.asleep==null,"unlock restores once");WorkspaceWake.awaken();check(LiveWorkspace.opens==1,"repeated unlock is not duplicate entry");
   h=reset();WorkspaceWake.remember(h);StepRuntime.unlocked=true;WorkspaceWake.awaken();check(!WorkspaceWake.reading&&LiveWorkspace.opens==0,"wait for old task cleanup");h.closed=true;StepRuntime.Shell.main.one();returned();check(LiveWorkspace.opens==1,"cleanup completion permits restoration");
+  h=reset();h.manualExitRequested=true;h.exitReason="手动退出工作区";WorkspaceWake.remember(h);check(WorkspaceWake.asleep==null,"screen off during manual exit zoom never reopens Step");
   h=reset();h.closing=true;h.exitReason="manual";WorkspaceWake.remember(h);check(WorkspaceWake.asleep==null,"manual exit never armed");
   h=reset();WorkspaceWake.renewalSuspended(h);check(WorkspaceWake.asleep==h&&h.closing&&h.exitReason.equals("息屏暂挂"),"in-flight renewal arms sleep bookmark before close");
   h.closed=true;StepRuntime.unlocked=true;WorkspaceWake.awaken();returned();check(LiveWorkspace.opens==1,"renewal racing screen-off restores on unlock");

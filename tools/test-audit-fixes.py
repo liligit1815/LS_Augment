@@ -12,18 +12,21 @@ signal_refresh = editor[editor.index('    private void refreshStoredSignalModes(
 assert 'static final ExecutorService worker' in editor
 assert 'worker.shutdown()' not in editor
 sources = {
+    'ls/augment/com/CompetitiveKeyOptions.java': 'package ls.augment.com;class CompetitiveKeyOptions{static final String READY="ls_augment_competitive_key_ready";}',
+    'ls/augment/com/AtomicWorkbenchConfig.java': 'package ls.augment.com; class AtomicWorkbenchConfig {static final String READY="ls_augment_atomic_workbench_gesture_ready";}',
+    'ls/augment/com/LiftArcOptions.java': 'package ls.augment.com; class LiftArcOptions {static final String STATUS="ls_augment_liftarc_status";}',
     'ls/augment/com/LogHistory.java': '''package ls.augment.com;final class LogHistory {
 static final Object LOCK=new Object();static boolean old(android.content.Context c,long at){return false;}}''',
     'ls/augment/com/AuditLog.java': '''package ls.augment.com;
 final class AuditLog {static final java.util.List<String> events=new java.util.ArrayList<>();
 static void write(android.content.Context c,String category,String message){events.add(category+":"+message);}}''',
     'android/os/SystemClock.java': 'package android.os; public class SystemClock { public static long now;public static long elapsedRealtime(){return now;} }',
-    'android/os/Process.java': 'package android.os; public class Process {public static int myUid(){return 101;}public static int myPid(){return 321;}}',
+    'android/os/Process.java': 'package android.os; public class Process {public static final int SYSTEM_UID=1000;public static int myUid(){return 101;}public static int myPid(){return 321;}}',
     'android/app/Application.java': 'package android.app; public class Application {public static String getProcessName(){return "ls.augment.com";}}',
     'ls/augment/com/BuildConfig.java': 'package ls.augment.com; final class BuildConfig {static final String VERSION_NAME="host-test";}',
     'ls/augment/com/DiagnosticEvidenceStore.java': '''package ls.augment.com;
-final class DiagnosticEvidenceStore {static void record(android.content.Context c,int uid,int pid,
-String key,String value,android.os.Bundle extras){}}''',
+final class DiagnosticEvidenceStore {static boolean record(android.content.Context c,int uid,int pid,
+String key,String value,android.os.Bundle extras){return true;}}''',
     'android/os/Bundle.java': '''package android.os;import java.util.*;
 public class Bundle {public Map<String,Object> data=new HashMap<>();
 public void putBundle(String k,Bundle v){data.put(k,v);}public void putString(String k,String v){data.put(k,v);}
@@ -136,7 +139,7 @@ with tempfile.TemporaryDirectory(prefix='ls-audit-fixes-') as directory:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source, encoding='utf-8')
         files.append(path)
-    files += [SRC / name for name in ('ConfigEditDraft.java', 'DiagnosticWritePolicy.java', 'ProviderDiagnostics.java')]
+    files += [SRC / name for name in ('ConfigEditDraft.java', 'DiagnosticWritePolicy.java', 'ProviderDiagnostics.java','LiveDiagnosticValues.java')]
     files.append(ROOT / 'tools/TestAuditFixes.java')
     subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '17', '-d', directory,
                     *map(str, files)], check=True)

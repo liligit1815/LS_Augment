@@ -492,7 +492,7 @@ public final class AtomicWorkbenchProvider extends ContentProvider {
             long identity = Binder.clearCallingIdentity();
             try {
                 String key = "ls_augment_atomic_home_readiness_" + display;
-                String value = getContext().getSharedPreferences(AppConfig.DIAGNOSTICS, 0).getString(key, "");
+                String value = AtomicWorkbenchReadinessEvidence.value(key);
                 String[] fields = value.split("\\|", -1);
                 if (fields.length != 14 || !"HR1".equals(fields[0])) return readinessRejected("observation_missing");
                 if (Integer.parseInt(fields[1]) != BuildConfig.VERSION_CODE || Integer.parseInt(fields[2]) != display

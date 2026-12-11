@@ -67,6 +67,20 @@ final class IslandSettingsUiCases {
             capture("01-collapsed");
             main(()->{View arrow=description(root(),"展开红魔Duo灵动岛配置");require(arrow!=null&&arrow.isEnabled(),"enabled master fold");arrow.performClick();return null;});
             settle();main(()->{
+                View fold=description(root(),"展开全局外观");require(fold!=null,"global appearance fold");
+                fold.performClick();return null;
+            });
+            settle();main(()->{
+                Map<String,View> controls=(Map<String,View>)get(activity,"controls");
+                for(String key:IslandSceneRegistry.APPEARANCE)
+                    require(controls.get(key)!=null && controls.get(key).isShown(),"visible appearance control "+key);
+                View first=controls.get(IslandSceneRegistry.COMPACT_WIDTH);
+                first.requestRectangleOnScreen(new android.graphics.Rect(0,0,first.getWidth(),first.getHeight()),true);
+                return null;
+            });
+            capture("01-global-appearance");
+            main(()->{description(root(),"收起全局外观").performClick();return null;});
+            settle();main(()->{
                 for(String group:new String[]{"系统活动","通知与传输","通话录音与AI","出行与生活服务"})require(description(root(),"展开"+group)!=null,"group begins collapsed "+group);
                 description(root(),"展开通知与传输").performClick();return null;
             });

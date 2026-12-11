@@ -142,9 +142,8 @@ final class DuoNotificationCards {
         count+=hookNamed(module,loader,"duo_notification_cards",OEM+"PermanentIslandManager","onClick",0,(o,a,r)->{
             DuoNotificationCards h=forManager(o);
             if(h!=null&&h.fullscreen&&o==h.manager&&h.selected())h.prepareExpansion();
-            if(h!=null&&!h.fullscreen&&o==h.manager&&h.selected()){
-                h.expand();return null;
-            }return PASS;
+            if(h!=null && !h.fullscreen){h.expand();return null;}
+            return PASS;
         },null);
         // Fullscreen long press opens the source. Preserve the original PendingIntent,
         // rather than reconstructing a different activity Intent from its package.
@@ -395,6 +394,11 @@ final class DuoNotificationCards {
         catch(Exception failure){failed(failure);}
     }
     private void failed(Exception failure){hide();FeatureSettings.diagnostic(context,"ls_augment_duo_notification_cards","unavailable:"+failure.getClass().getSimpleName()+":"+failure.getMessage());}
+    static boolean expandOrdinarySelection(Object manager){
+        DuoNotificationCards cards=forManager(manager);
+        if(cards==null || cards.fullscreen)return false;
+        cards.expand();return true;
+    }
     boolean selected(){try{return island!=null&&call(manager,"getPermanentIsland")==island;}catch(Exception missing){return false;}}
     boolean visible(){return island!=null&&(island.isShown()||expanded());}
     boolean confirmedFrame(Object revision,Runnable drawn){

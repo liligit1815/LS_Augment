@@ -30,7 +30,8 @@ final class IslandCompactWidth {
         int lower=Math.min(dp(IslandVisualSpec.COMPACT_MIN),available);
         int upper=Math.min(dp(IslandVisualSpec.COMPACT_MAX),available);
         int desired=Math.max(lower,Math.min(upper,(int)Math.ceil(textWidth)+dp(48)));
-        int one=(Integer)clamp.invoke(manager,desired,true),many=(Integer)clamp.invoke(manager,desired,false);
+        int one=IslandAppearanceHost.naturalWidth(clamp,manager,desired,true);
+        int many=IslandAppearanceHost.naturalWidth(clamp,manager,desired,false);
         if(one<=0||many<=0||one>available||many>available)throw new IllegalStateException("compact_safe_width_missing");
         int previousSingle=single.getInt(island),previousMulti=multi.getInt(island);
         boolean changed=previousSingle!=one||previousMulti!=many;

@@ -28,6 +28,14 @@ final class IslandSettingsEditor {
     View view(Function<String,View> input) {
         LinearLayout content=column();
         content.addView(ui.text("红魔12原生样式 · 轻点展开 · 长按打开来源",12,ui.muted,false),ui.margins(0,8,0,8));
+        LinearLayout appearance=column();
+        appearance.addView(ui.text("收起态",13,ui.muted,true),ui.wrap());
+        for (String key : new String[]{IslandSceneRegistry.COMPACT_WIDTH, IslandSceneRegistry.COMPACT_HEIGHT, IslandSceneRegistry.COMPACT_STYLE})
+            appearance.addView(input.apply(key),ui.wrap());
+        appearance.addView(ui.text("展开态",13,ui.muted,true),ui.margins(0,8,0,0));
+        for (String key : new String[]{IslandSceneRegistry.PANEL_WIDTH, IslandSceneRegistry.PANEL_HEIGHT, IslandSceneRegistry.PANEL_STYLE})
+            appearance.addView(input.apply(key),ui.wrap());
+        content.addView(ui.foldingSection("全局外观",appearance,false),ui.wrap());
         for(String group:new String[]{"系统活动","通知与传输","通话录音与AI","出行与生活服务"}) {
             LinearLayout section=column();
             for(IslandSceneRegistry.Scene scene:IslandSceneRegistry.scenes()) if(group.equals(scene.group)) {
@@ -49,7 +57,10 @@ final class IslandSettingsEditor {
                 } else if("face".equals(scene.id)) {
                     section.addView(input.apply(SystemUiOptions.PREFIX+"island_face_theme"),ui.wrap());
                 } else if("media".equals(scene.id)) {
-                    section.addView(input.apply(SystemUiOptions.PREFIX+"island_lyrics_source"),ui.wrap());
+                    section.addView(input.apply(IslandSceneRegistry.LYRIC_SOURCE),ui.wrap());
+                    for (String key : new String[]{IslandSceneRegistry.LYRIC_INFO, IslandSceneRegistry.LYRIC_HIGHLIGHT,
+                            IslandSceneRegistry.LYRIC_SCROLL, IslandSceneRegistry.LYRIC_SECONDARY})
+                        section.addView(input.apply(key), ui.wrap());
                 } else if("charging".equals(scene.id)) {
                     LinearLayout fields=column();
                     for(String key:new String[]{IslandChargeConfig.LEFT,IslandChargeConfig.RIGHT,IslandChargeConfig.DURATION,IslandChargeConfig.SECONDS})

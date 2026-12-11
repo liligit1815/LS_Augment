@@ -37,6 +37,9 @@ final class LogCleanup {
                 if(java.nio.file.Files.isSymbolicLink(lockFile.toPath()))throw new IOException("日志锁路径异常");
                 try(RandomAccessFile lock=new RandomAccessFile(lockFile,"rw");FileLock ignored=lock.getChannel().lock()){
                     LogHistory.mark(context,System.currentTimeMillis());
+                    TelemetryCapture.clear();LiveDiagnosticValues.clear();
+                    FeedbackStages.clear();
+                    FeedbackLogProvider.clear(context);
                     released=LogCleanupFiles.clear(context.getFilesDir(),context.getCacheDir(),device.getFilesDir());
                 }
                 for(String name:new String[]{"hook-processes",DiagnosticEvidenceStore.STORE,"diagnostic-retention"}){

@@ -21,6 +21,7 @@ sources = dict(scope['sources'])
 runner = (ROOT / 'tools/run-java-tests.sh').read_text(encoding='utf-8')
 production = [ROOT / p for p in re.findall(r'"\$ROOT/([^\"]+\.java)"', runner)
               if p.startswith('android/app/src/main/')]
+production += [SRC / (name + '.java') for name in ['IslandSceneRegistry', 'BypassChargingOptions', 'IslandToastRules', 'IslandChargeConfig', 'IslandContentRules', 'IslandCountConfig', 'IslandEnvironmentRules', 'IslandGestureConfig', 'IslandNoticeBlacklist', 'IslandOngoingConfig', 'IslandTemplateRules','IslandNotificationContent','IslandTextExpression']]
 for source in production:
     sources.pop('ls/augment/com/' + source.name, None)
 sources.pop('ls/augment/com/ConfigSnapshot.java', None)
@@ -84,6 +85,9 @@ sources['ls/augment/com/AtomicWorkbenchClient.java'] = '''package ls.augment.com
  android.os.Bundle close(){throw new AssertionError("offline test must not call device Binder");}
 }'''
 sources['android/os/Process.java'] = '''package android.os;public final class Process {public static int myUid(){return 10055;}}'''
+sources['ls/augment/com/LogHistory.java'] = 'package ls.augment.com;final class LogHistory{static final Object LOCK=new Object();}'
+sources['ls/augment/com/TelemetryCapture.java'] = 'package ls.augment.com;final class TelemetryCapture{static void clear(){}static String competitiveValue(){return "";}}'
+sources['ls/augment/com/LiveDiagnosticValues.java'] = 'package ls.augment.com;final class LiveDiagnosticValues{static void clear(){}static boolean owns(String key){return false;}static String read(String key){return "";}}'
 sources['ls/augment/com/AtomicWorkbenchExtractionPresentation.java'] = '''package ls.augment.com;final class AtomicWorkbenchExtractionPresentation {static void clear(){}}'''
 sources['ls/augment/com/AtomicWorkbenchTransferStore.java'] = '''package ls.augment.com;final class AtomicWorkbenchTransferStore {static void clearForReset(android.content.Context context){}}'''
 # Disk parsing and fsync belong to the task-store suite; this is the reset caller's responsibility boundary.
@@ -126,8 +130,10 @@ public final class TestResetStorageOffline {
    .putString(ConfigSchema.FREEFORM_GAME_APPS,"com.example.game").commit();
   return context;
  }
- static void assertDefaults(AppConfig config,FakePreferences storage){
-  Map<String,String> observed=config.snapshot(),expected=ConfigSchema.defaults();
+ static void assertDefaults(AppConfig config,FakeContext context){
+  FakePreferences storage=context.prefs(AppConfig.PREFS);
+  Map<String,String> observed=config.snapshot(),expected=new LinkedHashMap<>(ConfigSchema.defaults());
+  expected.putAll(IslandSceneRegistry.migrate(expected,NativeIslandMode.MODERN.equals(NativeIslandMode.detect(context))));
   Map<String,String> differences=new TreeMap<>();
   for(String key:expected.keySet())if(!Objects.equals(observed.get(key),expected.get(key)))
    differences.put(key,"actual="+observed.get(key)+" default="+expected.get(key));
@@ -154,8 +160,8 @@ public final class TestResetStorageOffline {
    }
    case "config_replace": {
     FakeContext context=seeded();AppConfig config=new AppConfig(context);
-    check(config.resetToDefaults().success,"default replacement failed");assertDefaults(config,context.prefs(AppConfig.PREFS));
-    new AppConfig(context);assertDefaults(config,context.prefs(AppConfig.PREFS));break;
+    check(config.resetToDefaults().success,"default replacement failed");assertDefaults(config,context);
+    new AppConfig(context);assertDefaults(config,context);break;
    }
    case "config_failed_commit": {
     FakeContext context=seeded();AppConfig config=new AppConfig(context);FakePreferences storage=context.prefs(AppConfig.PREFS);
@@ -164,7 +170,7 @@ public final class TestResetStorageOffline {
     check(storage.disk.equals(before),"failed reset changed confirmed disk");
     check(config.configSnapshot().serialize().equals(snapshot),"failed reset changed confirmed snapshot");
     check(context.resolver.notifications==notifications,"failed reset notified provider readers");
-    check(config.resetToDefaults().success,"same reset retry failed");assertDefaults(config,storage);break;
+    check(config.resetToDefaults().success,"same reset retry failed");assertDefaults(config,context);break;
    }
    case "config_failed_no_publish": {
     FakeContext context=seeded();AppConfig config=new AppConfig(context);FakePreferences remote=new FakePreferences();
@@ -211,6 +217,22 @@ public final class TestResetStorageOffline {
     check(RuntimeStateStore.values(context).get(RemoteConfig.HIDDEN).equals("v3:0:0:com.example.old"),"failed clear changed cached runtime");
     check(RuntimeStateStore.clearForReset(context)&&disk.disk.isEmpty(),"runtime clear retry did not remove disk keys");
     check(RuntimeStateStore.values(context).get(RemoteConfig.HIDDEN).equals("")&&RuntimeStateStore.values(context).get(RemoteConfig.TILE).equals("EMPTY"),"runtime cache not reset");break;
+   }
+   case "fuse-idle": {
+    FakeContext context=new FakeContext();FakePreferences disk=context.prefs("ls_augment_crash_fuse_v2");
+    check(CrashFuseStore.clearForReset(context),"initialize safety state");
+    android.os.Bundle request=new android.os.Bundle();request.putString("session","11111111-1111-1111-1111-111111111111");
+    check(CrashFuseStore.refresh(context,request).getBoolean("ok"),"record new session");
+    int commits=disk.commits;
+    for(int i=0;i<720;i++)check(CrashFuseStore.refresh(context,request).getBoolean("ok"),"read confirmed fuse");
+    check(disk.commits==commits,"unchanged session wrote flash");
+    request.putBoolean("arm",true);disk.failNext=1;
+    check(!CrashFuseStore.refresh(context,request).getBoolean("ok"),"failed durable arming acknowledged");
+    request.putBoolean("arm",false);commits=disk.commits;
+    check(CrashFuseStore.refresh(context,request).getBoolean("ok")&&disk.commits==commits+1,"uncertain commit must be reconfirmed");
+    request.putBoolean("arm",true);
+    check("ARMED".equals(CrashFuseStore.refresh(context,request).getString("state","")),"real arm not committed");
+    check(Boolean.TRUE.equals(disk.disk.get("pending")),"pending marker missing on disk");break;
    }
    case "fuse_clear": {
     FakeContext context=new FakeContext();FakePreferences disk=context.prefs("ls_augment_crash_fuse_v2");
@@ -327,7 +349,7 @@ public final class TestResetStorageOffline {
  }
 ''' + fault_classes + '\n}\n'
 cases = ('fence', 'config_replace', 'config_failed_commit', 'config_failed_no_publish', 'config_fence', 'blocked_constructor',
-         'runtime_clear', 'fuse_clear', 'remote_replace', 'module_storage', 'module_storage_failed_pref',
+         'runtime_clear', 'fuse-idle', 'fuse_clear', 'remote_replace', 'module_storage', 'module_storage_failed_pref',
          'module_storage_orphan_backup', 'module_storage_failed_grant', 'module_storage_legacy_pending',
          'module_storage_workbench_journal', 'module_storage_workbench_live',
          'module_storage_workbench_recovered', 'module_storage_owned_file_failure',

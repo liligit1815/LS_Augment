@@ -71,6 +71,7 @@ final class NativeIslandHost {
     private NativeIslandFullscreen nativeFullscreen;
     private MagicIslandScenes magicScenes;
     private IslandNativeSurface nativeSurface;
+    private IslandAppearanceHost appearanceHost;
     private NativeIslandMusicRecovery musicRecovery;
     private DuoNotificationCards notificationCards;
     private IslandLiveScenes liveScenes;
@@ -207,7 +208,8 @@ final class NativeIslandHost {
                 NativeIslandHost h=active;if(h!=null&&o==h.permanent){MAIN.post(h::applyAppearance);MAIN.post(h.observe);}return PASS;
             });
         count+=hookNamed(module,loader,"native_island","com.zte.utils.ResourceUtil","getDimensionPixelSizeInDefaultDpi",1,
-                (o,a,r)->active==null?PASS:active.dimension((Integer)a[0]),null);
+                (o,a,r)->active==null?PASS:active.dimension((Integer)a[0]),
+                (o,a,r)->active==null?NativeIslandScenes.ordinaryDimension((Integer)a[0],r):PASS);
         count+=hookNamed(module,loader,"native_island","android.view.WindowManagerImpl","updateViewLayout",2,(o,a,r)->{
             NativeIslandHost h=active;
             if(h!=null&&a[0]==h.root&&a[1] instanceof WindowManager.LayoutParams)h.window((WindowManager.LayoutParams)a[1]);
@@ -226,7 +228,7 @@ final class NativeIslandHost {
         // after release, and let Duo's policy own music/charging while enabled.
         count+=hookNamed(module,loader,"native_island",N+"PermanentIslandManager","addPermanentIslandInner",1,(o,a,r)->{
             if(NativeIslandScenes.blocked(a[0]))return null;
-            if(initializedByDuo&&!nativeSelected&&active==null&&o==field(initializedManager,"mPermanentIslandManager"))return null;
+            if(dormantAfterRelease()&&o==field(initializedManager,"mPermanentIslandManager"))return null;
             NativeIslandHost h=active;
             if(h!=null&&o==h.permanent&&h.dormantNativeScene(o,a[0],true))return null;
             if(h!=null&&o==h.permanent&&a[0]==field(o,"mMediaIsland"))return null;
@@ -234,7 +236,7 @@ final class NativeIslandHost {
         },null);
         count+=hookNamed(module,loader,"native_island",N+"DisposableIslandManager","updateDynamicIslandVisibility",1,(o,a,r)->{
             if(NativeIslandScenes.blocked(a[0]))return null;
-            if(initializedByDuo&&!nativeSelected&&active==null&&o==field(initializedManager,"mDisposableIslandManager"))return null;
+            if(dormantAfterRelease()&&o==field(initializedManager,"mDisposableIslandManager"))return null;
             NativeIslandHost h=active;
             if(h!=null&&o==h.disposable&&h.dormantNativeScene(o,a[0],false))return null;
             if(h!=null&&o==h.disposable&&a[0]==field(o,"mChargingIsland"))return null;
@@ -243,7 +245,7 @@ final class NativeIslandHost {
         count+=hookNamed(module,loader,"native_island",N+"PermanentIslandManager","onDynamicIslandSettingsChanged",1,null,(o,a,r)->{
             NativeIslandHost h=active;if(h!=null&&o==h.permanent){h.originalEnabled=(Boolean)a[0];set(o,"mIsDynamicIslandEnable",true);}return PASS;
         });
-        return count+NativeIslandScenes.install(module,loader)+DuoNotificationCards.install(module,loader)+IslandNativeSurface.install(module,loader)
+        return count+NativeIslandScenes.install(module,loader)+DuoNotificationCards.install(module,loader)+IslandNativeSurface.install(module,loader)+IslandAppearanceHost.install(module,loader)
                 +NativeIslandMediaAdmission.install(module,loader)+NativeIslandCharging.install(module,loader)+IslandFaceFeedback.install(module,loader);
     }
 
@@ -259,6 +261,9 @@ final class NativeIslandHost {
         return false;
     }
 
+    private static boolean dormantAfterRelease(){
+        return initializedByDuo && !nativeSelected && active==null && Boolean.FALSE.equals(field(nativeFeature,"mEnabled"));
+    }
     private static void rotateOrdinary(Object owner,int rotation){
         NativeIslandHost h=active;boolean ours=h!=null&&h.ownsSelected(owner);
         if(ours)h.dismiss();
@@ -267,7 +272,7 @@ final class NativeIslandHost {
                 &&!Boolean.TRUE.equals(field(owner,"mOnKeyguard"))
                 &&!Boolean.TRUE.equals(field(owner,"mQsPanelExpanded"))
                 &&!Boolean.TRUE.equals(field(owner,"mControlPanelExpanded"))
-                &&(ours||rotation==0||rotation==2)&&!(initializedByDuo&&!nativeSelected&&h==null);
+                &&(ours||rotation==0||rotation==2)&&!dormantAfterRelease();
         for(String key:new String[]{"mDynamicIslandRoot","mDynamicIslandContainer","mDynamicPanelContainer"}){
             Object view=field(owner,key);if(view instanceof View)((View)view).setVisibility(show?View.VISIBLE:View.INVISIBLE);
         }
@@ -344,24 +349,31 @@ final class NativeIslandHost {
             android.util.Log.e("DuoNativeIsland","acquire",failure);report("unavailable:"+cause(failure));return false;
         }
     }
+    void appearanceChanged(){
+        if(appearanceHost!=null)appearanceHost.configure();
+        if(nativeSurface!=null)nativeSurface.refresh();
+        if(nativeScenes!=null)nativeScenes.configurationChanged();
+        if(acquired){geometry();applyAppearance();}
+    }
     private static void rememberBaseline(Object feature,boolean enabled){
-        if(!baselineKnown){baselineKnown=true;baselineFeature=enabled;nativeFeature=feature;}
+        if(!baselineKnown || nativeFeature!=feature){baselineKnown=true;baselineFeature=enabled;nativeFeature=feature;}
     }
     /** Own the native engine; the display backend is an implementation detail, never a product selection. */
     void selectNative(boolean selected){
         boolean wasRequested=nativeRequested;
         nativeRequested=selected;
         if(!selected){
+            if(appearanceHost!=null){appearanceHost.close();appearanceHost=null;}
             if(nativeSurface!=null){nativeSurface.close();nativeSurface=null;}
             if(musicRecovery!=null){musicRecovery.close();musicRecovery=null;}
             if(liveScenes!=null){liveScenes.close();liveScenes=null;}
             if(notificationCards!=null){notificationCards.close();notificationCards=null;}
             if(wasRequested)FeatureSettings.diagnostic(context,ls.augment.com.DuoIslandPolicy.CAPABILITY,"inactive");
-            if(wasRequested&&!FeatureSettings.enabled(context,SystemUiOptions.ISLAND))NativeIslandSettingsHook.synchronize(context,false);
+            if(wasRequested || (nativeOwner==null&&!FeatureSettings.enabled(context,SystemUiOptions.ISLAND)))NativeIslandSettingsHook.synchronize(context,false);
             if(magicScenes!=null){magicScenes.close();magicScenes=null;}
             cancelNativeWait();
             if(nativeFullscreen!=null){try{
-                if(!FeatureSettings.enabled(context,SystemUiOptions.ISLAND))nativeFullscreen.apply(false);else nativeFullscreen.restore();
+                nativeFullscreen.apply(NativeIslandSettingsHook.nativeEnabled(context,nativeFullscreen.original));
             }catch(Exception e){report("native_fullscreen_exit_failed:"+cause(e));}nativeFullscreen=null;}
             if(nativeOwner==this){
                 if(nativeScenes!=null){nativeScenes.close();nativeScenes=null;}
@@ -369,11 +381,12 @@ final class NativeIslandHost {
                 nativeOwner=null;
                 set(nativeFeature,"mEnabled",baselineFeature);
                 Object pm=field(field(nativeFeature,"mDynamicIslandManager"),"mPermanentIslandManager");
-                if((!baselineFeature||!FeatureSettings.enabled(context,SystemUiOptions.ISLAND))&&pm!=null)try{call(pm,"onDynamicIslandSettingsChanged",false);}catch(Exception e){report("native_exit_failed:"+cause(e));}
+                if(pm!=null)try{call(pm,"onDynamicIslandSettingsChanged",NativeIslandSettingsHook.nativeEnabled(context,baselineFeature));}catch(Exception e){report("native_exit_failed:"+cause(e));}
+                baselineKnown=false;
             }
             return;
         }
-        if(nativeSelected&&nativeOwner==this){if(nativeScenes!=null)nativeScenes.configurationChanged();if(magicScenes!=null)magicScenes.refresh();if(nativeSurface!=null)nativeSurface.refresh();return;}
+        if(nativeSelected&&nativeOwner==this){if(appearanceHost!=null)appearanceHost.configure();if(nativeScenes!=null)nativeScenes.configurationChanged();if(magicScenes!=null)magicScenes.refresh();if(nativeSurface!=null)nativeSurface.refresh();return;}
         if(nativeOwner!=null&&nativeOwner!=this)nativeOwner.selectNative(false);
         try{
             Object f=invokeStatic("com.zte.base.Feature","get",new Class<?>[]{String.class},"DYNAMIC_ISLAND");
@@ -431,9 +444,13 @@ final class NativeIslandHost {
                 nativeSurface=new IslandNativeSurface(context,pm);nativeSurface.start();
                 FeatureSettings.diagnostic(context,"ls_augment_island_surface","ready:"+ls.augment.com.BuildConfig.VERSION_CODE);
             }catch(Exception missing){FeatureSettings.diagnostic(context,"ls_augment_island_surface","unavailable:"+cause(missing));}
+            if(fullscreen&&appearanceHost==null)try{appearanceHost=new IslandAppearanceHost(pm,phone);}
+            catch(ReflectiveOperationException | RuntimeException missing){FeatureRuntimeLog.state("ISLAND_APPEARANCE","native","host_unavailable:"+cause(missing));}
             report("duo_owner;enabled="+on+";feature="+call(f,"enabled")+";windowAttached=true;duo=true;fullscreen="+fullscreen
                     +";scene_extensions="+(fullscreen?(magicScenes!=null?"fullscreen_native_scenes":"fullscreen_native_only"):"capability_checked"));
         }catch(Exception failure){
+            NativeIslandSettingsHook.synchronize(context,false);
+            if(appearanceHost!=null){appearanceHost.close();appearanceHost=null;}
             if(nativeSurface!=null){nativeSurface.close();nativeSurface=null;}
             if(musicRecovery!=null){musicRecovery.close();musicRecovery=null;}
             if(liveScenes!=null){liveScenes.close();liveScenes=null;}
@@ -446,7 +463,7 @@ final class NativeIslandHost {
             if(baselineKnown){
                 set(nativeFeature,"mEnabled",baselineFeature);
                 Object pm=field(field(nativeFeature,"mDynamicIslandManager"),"mPermanentIslandManager");
-                if(!baselineFeature&&pm!=null)try{call(pm,"onDynamicIslandSettingsChanged",false);}catch(Exception ignored){}
+                if(pm!=null)try{call(pm,"onDynamicIslandSettingsChanged",NativeIslandSettingsHook.nativeEnabled(context,baselineFeature));}catch(Exception ignored){}
             }
             report("native_selection_unavailable:"+cause(failure));
             FeatureSettings.diagnostic(context,ls.augment.com.DuoIslandPolicy.CAPABILITY,"unavailable:"+cause(failure));
@@ -480,6 +497,15 @@ final class NativeIslandHost {
         View view=host!=null?host.container:null;
         if(nativeOwner!=null){
             Object manager=field(field(nativeFeature,"mDynamicIslandManager"),"mPermanentIslandManager");
+            // The compact card can change before UP while its touch container is still visible.
+            for(String name:new String[]{"mDynamicPermanentContainer","mDynamicPanelContainer"}){
+                Object touch=field(manager,name);
+                if(touch instanceof ViewGroup){
+                    ViewGroup group=(ViewGroup)touch;
+                    for(int i=0;i<group.getChildCount();i++)
+                        if(containsPoint(group.getChildAt(i),screenX,screenY))return true;
+                }
+            }
             try{
                 Object card=call(manager,"getPermanentIsland");
                 view=card instanceof View?(View)card:null;
@@ -510,6 +536,8 @@ final class NativeIslandHost {
         int bar=phone.getHeight();if(bar<=0){int id=context.getResources().getIdentifier("status_bar_height","dimen","android");bar=id==0?dp(34):context.getResources().getDimensionPixelSize(id);}
         width=Math.min(dp(138),Math.max(1,screen-dp(16)));
         height=Math.min(Native12IslandStyle.dp(context,Native12IslandStyle.COMPACT_HEIGHT),Math.max(1,bar-dp(2)));
+        width=IslandAppearanceHost.scaled(width,IslandAppearanceHost.percent(context,ls.augment.com.IslandSceneRegistry.COMPACT_WIDTH,75,160),dp(96),screen-dp(16));
+        height=IslandAppearanceHost.scaled(height,IslandAppearanceHost.percent(context,ls.augment.com.IslandSceneRegistry.COMPACT_HEIGHT,75,130),dp(22),Math.max(1,bar-dp(2)));
         offsetX=0;offsetY=Math.max(0,bar-height)/2;
     }
     private int dp(int value){return Math.round(value*context.getResources().getDisplayMetrics().density);}
@@ -677,6 +705,12 @@ final class NativeIslandHost {
         boolean expanded=expanded();
         int screen=context.getResources().getDisplayMetrics().widthPixels;
         params.width=expanded?Math.min(dp(Native12IslandStyle.PANEL_WIDTH),screen):Math.max(width,dp(1));
+        if(expanded){
+            int percent=IslandAppearanceHost.percent(context,ls.augment.com.IslandSceneRegistry.PANEL_WIDTH,75,125);
+            if(percent!=100)params.width=IslandAppearanceHost.scaled(params.width,percent,dp(240),screen-dp(16));
+            int target=FeatureSettings.integer(context,ls.augment.com.IslandSceneRegistry.PANEL_HEIGHT,0,0,480);
+            if(target>0 && params.height>0)params.height=Math.max(params.height,Math.min(dp(target),context.getResources().getDisplayMetrics().heightPixels-offsetY));
+        }
         params.x=expanded?0:offsetX;params.y=offsetY;
         if(!expanded)params.height=height;
     }

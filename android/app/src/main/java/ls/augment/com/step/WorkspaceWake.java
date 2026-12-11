@@ -17,7 +17,7 @@ final class WorkspaceWake {
     }
     static void remember(LiveWorkspace host){
         if(host==null || !host.ready || host.closed || !host.renewable || !enabled
-                || host.closing && !"息屏暂挂".equals(host.exitReason))return;
+                || host.manualExitRequested || host.closing && !"息屏暂挂".equals(host.exitReason))return;
         if(asleep!=host){asleep=host;generation++;reading=false;}
     }
     static void cancel(){asleep=null;generation++;reading=false;}

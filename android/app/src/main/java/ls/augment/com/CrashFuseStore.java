@@ -85,7 +85,7 @@ public final class CrashFuseStore {
             }
             // A single durable commit precedes the ARMED acknowledgement. Failure stays UNKNOWN.
             if (!prefs.edit().putString("session", session).putString("armedSession", armedSession)
-                    .putInt("attempts", attempts).putBoolean("pending", pending).putBoolean("fused", fused).commit())
+                    .putInt("attempts", attempts).putBoolean("pending", pending).putBoolean("fused", fused).commitIfChanged())
                 return result;
             result.putBoolean("ok", true); result.putInt("attempts", attempts);
             result.putString("state", fused ? "FUSED" : session.equals(armedSession) ? "ARMED" : "READY");

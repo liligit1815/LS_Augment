@@ -34,7 +34,7 @@ SOURCES = {
  protected void attachBaseContext(Context c){data=c.data;pkg=c.pkg;info=c.info;}public void onCreate(){}public void registerActivityLifecycleCallbacks(ActivityLifecycleCallbacks c){}
  public interface ActivityLifecycleCallbacks {void onActivityStarted(Activity a);void onActivityStopped(Activity a);void onActivityCreated(Activity a,android.os.Bundle b);void onActivityResumed(Activity a);void onActivityPaused(Activity a);void onActivitySaveInstanceState(Activity a,android.os.Bundle b);void onActivityDestroyed(Activity a);}}
 ''',
-    "android/os/Process.java": "package android.os;public class Process {public static int uid=10515;public static int myUid(){return uid;}public static int myPid(){return 12345;}}",
+    "android/os/Process.java": "package android.os;public class Process {public static int uid=10515;public static int myUid(){return uid;}public static int myPid(){return 12345;}public static long getStartElapsedRealtime(){return 100;}}",
     "android/os/SystemClock.java": "package android.os;public class SystemClock {public static long elapsedRealtime(){return 123456;}}",
     "android/system/StructStat.java": "package android.system;public class StructStat {public int st_mode,st_uid;public long st_nlink=1,st_size;}",
     "android/system/OsConstants.java": "package android.system;public class OsConstants {public static final int O_RDWR=2,O_CREAT=64,O_CLOEXEC=128,O_NOFOLLOW=256,O_NONBLOCK=512,O_RDONLY=0,SEEK_SET=0;public static boolean S_ISDIR(int m){return m==1;}public static boolean S_ISREG(int m){return m==2;}}",
@@ -107,6 +107,17 @@ public class TestAppCrashDiagnostics {
   test(()->{try(Fixture f=new Fixture()){AugmentApplication app=new AugmentApplication();app.attachBaseContext(f.context);check(Thread.getDefaultUncaughtExceptionHandler()!=f.previous,"Application did not install before onCreate/Provider");app.onCreate();AppCrashDiagnostics.stage("atomic_workbench_focused");app.onActivityCreated(new AtomicWorkbenchActivity(),null);Thread.getDefaultUncaughtExceptionHandler().uncaughtException(Thread.currentThread(),error());check(f.read().contains("phase=atomic_workbench_focused"),"generic app callback overwrote workbench phase");}});
   test(()->{try(Fixture f=new Fixture()){AugmentApplication app=new AugmentApplication();app.attachBaseContext(f.context);AppCrashDiagnostics.stage("atomic_workbench_focused");app.onActivityResumed(new android.app.Activity());Thread.getDefaultUncaughtExceptionHandler().uncaughtException(Thread.currentThread(),error());check(f.read().contains("phase=app_activity"),"other screen retained workbench phase");}});
   test(()->{try(Fixture f=new Fixture()){f.install();StackTraceElement[] frames=new StackTraceElement[100];for(int i=0;i<frames.length;i++)frames[i]=new StackTraceElement("c".repeat(160),"m".repeat(100),"F".repeat(95)+".java",i);Throwable cause=null;for(int i=0;i<5;i++){RuntimeException next=new RuntimeException("secret",cause);next.setStackTrace(frames);cause=next;}f.fatal(cause);String read=f.read();check(read.contains("status=READ")&&read.contains("STACK_TRUNCATED"),"character bound produced unexportable partial evidence");check(Files.size(Path.of(f.path()))<=AppCrashDiagnostics.MAX_BYTES,"long legal frame symbols exceeded byte limit");}});
+  test(()->{
+    FeedbackStages.clear();
+    AppCrashDiagnostics.stage("app_ready"); AppCrashDiagnostics.stage("app_ready");
+    AppCrashDiagnostics.stage("user-provided-text");
+    String stages=FeedbackStages.since(0);
+    check(stages.lines().count()==1 && stages.contains("app_ready") && !stages.contains("user-provided"),"only recognized consecutive stages");
+    for(int i=0;i<40;i++)AppCrashDiagnostics.stage(i%2==0?"app_scope":"app_activity");
+    check(FeedbackStages.since(0).lines().count()==32,"feedback window bounded");
+    check(FeedbackStages.since(Long.MAX_VALUE).isEmpty(),"cleared history cutoff");
+    FeedbackStages.clear();check(FeedbackStages.since(0).isEmpty(),"clear in-memory feedback history");
+  });
   System.out.println("APP CRASH RESULT "+cases+" cases; "+checks+" assertions");
  }
 }
@@ -121,7 +132,7 @@ def main():
         work = Path(temporary)
         SUPPORT["compile_run"](work, {**SOURCES, "ls/augment/com/TestAppCrashDiagnostics.java": TEST,
                                      "ls/augment/com/AppCrashExportHarness.java": harness},
-                               ["AppCrashDiagnostics.java", "AugmentApplication.java", "AppUpdatePolicy.java", "ResetWriteFence.java"],
+                               ["AppCrashDiagnostics.java", "FeedbackStages.java", "AugmentApplication.java", "AppUpdatePolicy.java", "ResetWriteFence.java"],
                                "ls.augment.com.TestAppCrashDiagnostics")
         data = work / "retained-app"
         for mode in ("write", "read"):

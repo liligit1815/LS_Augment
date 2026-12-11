@@ -35,7 +35,7 @@ public Activity(java.io.File dir){super(dir);}public void runOnUiThread(Runnable
 public static Toast makeText(Object c,String v,int l){return new Toast();}public void show(){}}""",
     "android/os/SystemClock.java": """package android.os;public class SystemClock {public static long now=100000;
 public static long elapsedRealtime(){return now;}public static void sleep(long delay){now+=delay;}}""",
-    "android/os/Bundle.java": """package android.os;public class Bundle {private final java.util.Map<String,Object> values=new java.util.HashMap<>();
+    "android/os/Bundle.java": """package android.os;public class Bundle {public int getInt(String k,int d){return (int)getLong(k,d);}public void putInt(String k,int v){putLong(k,v);}private final java.util.Map<String,Object> values=new java.util.HashMap<>();
 public void putString(String k,String v){values.put(k,v);}public String getString(String k,String d){return (String)values.getOrDefault(k,d);}
 public void putLong(String k,long v){values.put(k,v);}public long getLong(String k,long d){return ((Number)values.getOrDefault(k,d)).longValue();}public long getLong(String k){return getLong(k,0);}public void putBoolean(String k,boolean v){values.put(k,v);}public boolean getBoolean(String k){return Boolean.TRUE.equals(values.get(k));}}""",
     "android/os/Binder.java": """package android.os;public final class Binder {public static int getCallingPid(){return 321;}public static int getCallingUid(){return 1000;}}""",
@@ -355,7 +355,7 @@ def main():
     if not json_jar.is_file():
         parser.error(f"org.json jar not found: {json_jar}; pass --json-jar /path/to/json.jar or set JSON_JAR")
     export = (SRC / "DiagnosticExport.java").read_text(encoding="utf-8")
-    assert member(export, "static String build").count("appendFrameworkLogs(out,ai,shoulder);") == 1, "build must execute the tested production collector"
+    assert member(export, "private static void render").count("appendFrameworkLogs(out,ai,shoulder);") == 1, "build must execute the tested production collector"
     telemetry = (SRC / "hook/HookTelemetry.java").read_text(encoding="utf-8")
     root_shell = (SRC / "RootShell.java").read_text(encoding="utf-8")
     restart = (SRC / "ScopeRestartDialog.java").read_text(encoding="utf-8")
@@ -380,7 +380,7 @@ static String logcat(DiagnosticLogcat.Collection collection,boolean ai,boolean s
 static String value(String key,String value){StringBuilder out=new StringBuilder();appendDiagnosticValue(out,key,value);return out.toString();}
 """ + "\n".join(member(export, s) for s in signatures) + "}"
     sources["ls/augment/com/HookPackagesHarness.java"] = """package ls.augment.com;import java.util.*;import java.util.concurrent.*;import org.json.*;
-final class HookPackagesHarness {static void requestPublish(long delay){}static String process="unknown",pkg="unknown";private static final Set<String> packages=ConcurrentHashMap.newKeySet();static JSONArray names(){return packageNames();}
+final class HookPackagesHarness {static final java.util.concurrent.atomic.AtomicLong registration=new java.util.concurrent.atomic.AtomicLong();static void requestPublish(long delay){}static String process="unknown",pkg="unknown";private static final Set<String> packages=ConcurrentHashMap.newKeySet();static JSONArray names(){return packageNames();}
 """ + member(telemetry, "static void ready") + member(telemetry, "private static JSONArray packageNames") + "}"
     sources["ls/augment/com/HookShoulderHarness.java"] = """package ls.augment.com;import java.util.concurrent.*;import java.util.concurrent.atomic.*;import android.os.SystemClock;
 final class HookShoulderHarness {static void requestPublish(long delay){}static final ArrayBlockingQueue<String[]> trace=new ArrayBlockingQueue<>(256);static boolean shoulder,ai;
@@ -399,7 +399,7 @@ final class ScopeRestartHarness {""" + constants + "static void run(Activity a,S
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
             files.append(path)
-        files += [SRC / (name + ".java") for name in ("FrameworkDiagnosticFilter", "RuntimeEnvironment", "ModuleRuntimeStatus", "DiagnosticEvidencePolicy", "DiagnosticWritePolicy", "DiagnosticLogcat", "DiagnosticStore", "ShoulderSwitchLogPolicy", "AtomicWorkbenchLogPolicy", "HookTargetRegistry", "ScopeRestartPolicy", "AuditLog", "BoundedLog", "LogRepeatPolicy")]
+        files += [SRC / (name + ".java") for name in ("FrameworkDiagnosticFilter", "RuntimeEnvironment", "ModuleRuntimeStatus", "DiagnosticEvidencePolicy", "DiagnosticWritePolicy", "DiagnosticLogcat", "DiagnosticStore", "TelemetryCapture", "ShoulderSwitchLogPolicy", "AtomicWorkbenchLogPolicy", "HookTargetRegistry", "ScopeRestartPolicy", "AuditLog", "BoundedLog", "LogRepeatPolicy")]
         subprocess.run([javac, "-encoding", "UTF-8", "--release", "17", "-cp", str(json_jar), "-d", str(directory), *map(str, files)], check=True)
         subprocess.run([java, "-cp", str(directory) + os.pathsep + str(json_jar), "ls.augment.com.TestDiagnosticReliability"], check=True, timeout=30)
         if args.negative_controls:

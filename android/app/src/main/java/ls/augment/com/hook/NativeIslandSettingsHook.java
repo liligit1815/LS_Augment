@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import ls.augment.com.NativeIslandMode;
 import ls.augment.com.SystemUiOptions;
 
-/** The OEM settings page and Duo edit the same switch; page entry never imports stale state. */
+/** Remember only native settings temporarily enabled by this module, separately for each backend and user. */
 final class NativeIslandSettingsHook {
     private static String mode=NativeIslandMode.UNKNOWN;
     private static Context observed;
@@ -37,27 +37,57 @@ final class NativeIslandSettingsHook {
     static void attach(Context context){
         if(!NativeIslandMode.known(mode))return;
         FeatureSettings.diagnostic(context,NativeIslandMode.DIAGNOSTIC,NativeIslandMode.stamp(context,mode));
+        if(FeatureSettings.hasVerifiedSnapshot(context) && !FeatureSettings.enabled(context,SystemUiOptions.ISLAND))synchronize(context,false);
         if(observed!=null)return;
         observed=context;
         context.getContentResolver().registerContentObserver(Settings.System.getUriFor(NativeIslandMode.key(mode)),false,
                 new android.database.ContentObserver(MAIN){
             @Override public void onChange(boolean selfChange){
-                if(!FeatureSettings.hasVerifiedSnapshot(context))return;
-                boolean enabled=NativeIslandMode.enabled(context,mode);
-                if(enabled==FeatureSettings.enabled(context,SystemUiOptions.ISLAND))return;
+                if(!FeatureSettings.hasVerifiedSnapshot(context) || NativeIslandMode.enabled(context,mode)
+                        || !FeatureSettings.enabled(context,SystemUiOptions.ISLAND))return;
+                // The original settings page turned its switch off while Duo owned it.
+                String marker=marker();
+                if(Settings.System.getString(context.getContentResolver(),marker)!=null
+                        && !Settings.System.putString(context.getContentResolver(),marker,null))return;
                 long generation=GENERATION.incrementAndGet();
-                WORKER.execute(()->publish(context,enabled,generation));
+                WORKER.execute(()->publish(context,false,generation));
             }
         });
     }
-    static void synchronize(Context context,boolean enabled){
+    private static String marker(){return "ls_augment_restore_"+NativeIslandMode.key(mode);}
+    static boolean nativeEnabled(Context context,boolean fallback){
+        if(!NativeIslandMode.known(mode))return fallback;
+        return Settings.System.getInt(context.getContentResolver(),NativeIslandMode.key(mode),fallback?1:0)==1;
+    }
+    static synchronized void synchronize(Context context,boolean enabled){
         if(!NativeIslandMode.known(mode)||!FeatureSettings.hasVerifiedSnapshot(context))return;
         GENERATION.incrementAndGet();
-        if(NativeIslandMode.enabled(context,mode)==enabled)return;
+        android.content.ContentResolver resolver=context.getContentResolver();
+        String key=NativeIslandMode.key(mode), marker=marker();
         try{
-            if(!Settings.System.putInt(context.getContentResolver(),NativeIslandMode.key(mode),enabled?1:0))
-                FeatureSettings.diagnostic(context,"ls_augment_native_island_selection_error","system_switch_write_failed");
-        }catch(RuntimeException failure){FeatureSettings.diagnostic(context,"ls_augment_native_island_selection_error",failure.getClass().getSimpleName());}
+            String current=Settings.System.getString(resolver,key);
+            String saved=Settings.System.getString(resolver,marker);
+            boolean acquiring="pending:0".equals(saved) || "pending:absent".equals(saved);
+            String original=acquiring?saved.substring("pending:".length()):saved;
+            if(enabled){
+                if(!acquiring){
+                    if(saved!=null || "1".equals(current))return;
+                    if(current!=null && !"0".equals(current))return;
+                    original=current==null?"absent":"0";
+                    if(!Settings.System.putString(resolver,marker,"pending:"+original))throw new IllegalStateException("save_original");
+                }
+                if(!"1".equals(current)){
+                    if(current!=null && !"0".equals(current))return;
+                    if(!Settings.System.putInt(resolver,key,1))throw new IllegalStateException("acquire");
+                }
+                if(!Settings.System.putString(resolver,marker,original))throw new IllegalStateException("confirm_acquire");
+            }else if(saved!=null){
+                if(!"0".equals(original) && !"absent".equals(original))return;
+                if("1".equals(current) && !Settings.System.putString(resolver,key,"absent".equals(original)?null:"0"))
+                    throw new IllegalStateException("restore");
+                if(!Settings.System.putString(resolver,marker,null))throw new IllegalStateException("release");
+            }
+        }catch(RuntimeException failure){FeatureSettings.diagnostic(context,"ls_augment_native_island_selection_error","system_switch_"+failure);}
     }
     private static void publish(Context context,boolean enabled,long generation){
         publish(context,enabled,generation,0);

@@ -32,6 +32,16 @@ FIELDS = [
     ("nativeItems", "ArrayList<View>", "H", "mViewList"),
     ("nativeCount", "int", "I", "mViewsSize"),
 ]
+
+# Field roles independently identified in the 16.5.002.2607141507 window implementation.
+FIELDS_165 = {
+    "nativeItems": "D", "nativeCount": "E", "context": "f", "content": "i",
+    "background": "j", "shortBackground": "k", "fullWidth": "F", "currentWidth": "H",
+    "shortWidth": "N", "params": "r", "shortened": "Q", "selectedIndex": "R",
+    "added": "d", "root": "g", "manager": "s", "pointX": "O",
+}
+VARIANTS = ("16", "17", "compact", "16.5", "both", "fallback16",
+            "incomplete16", "incomplete17", "mixed", "incomplete165", "wrongType165", "static165")
 METHODS = [
     ("init", "void", "I", "initView", "", "", "initCore();return null;"),
     ("dimensions", "void", "H", "initSize", "", "", "dimensionsCore();return null;"),
@@ -169,12 +179,12 @@ OEM_COMMON = r"""
   manager(new WindowManagerUtil());selectedIndex(-1);initCore();}
  public int count(String name){return nativeCounts.getOrDefault(name,0);}
  private Object nativeCall(String name,Class<?>[] signature,Object[] args,AugmentModule.Original body)throws Throwable {
-  Method method=getClass().getDeclaredMethod(name,signature);
+  Method method=PerformanceMonitorFloatingWindow.class.getDeclaredMethod(name,signature);
   return AugmentModule.dispatch(this,method,args,a->{nativeCounts.merge(name,1,Integer::sum);lastArgs.put(name,a.clone());return body.run(a);});}
  public Object call(String name,Object...args)throws Throwable {
   Class<?>[] signature=new Class<?>[args.length];for(int i=0;i<args.length;i++)signature[i]=
    args[i] instanceof Float?float.class:args[i] instanceof Boolean?boolean.class:args[i] instanceof Integer?int.class:String.class;
-  try{return getClass().getDeclaredMethod(name,signature).invoke(this,args);}
+  try{return getClass().getMethod(name,signature).invoke(this,args);}
   catch(InvocationTargetException e){throw e.getCause();}}
  private void initCore(){initWidths.add(fullWidth());LinearLayout c=new LinearLayout(context());
   c.left=CONTENT_LEFT;c.paddingLeft=PADDING_LEFT;c.paddingRight=PADDING_RIGHT;
@@ -223,9 +233,10 @@ public class TestMonitorRuntime {
   Set<String> expected=new HashSet<>(Arrays.asList(INIT,DIM,PARAMS,SHOW,ADD,ALPHA,HIT,CLICK));
   Set<String> actual=new HashSet<>();for(java.lang.reflect.Method m:module.hooks.keySet())actual.add(m.getName());
   check(expected.equals(actual),"registered route members "+actual);return module;}
+ static final class GameWindow extends PerformanceMonitorFloatingWindow {}
  static PerformanceMonitorFloatingWindow fixture(int mask,boolean on)throws Throwable {
   install();FeatureSettings.on=on;FeatureSettings.selection=selection(mask);
-  PerformanceMonitorFloatingWindow owner=new PerformanceMonitorFloatingWindow();owner.call(INIT);
+  PerformanceMonitorFloatingWindow owner=new GameWindow();owner.call(INIT);
   owner.call(PARAMS);owner.call(ADD,new String("game.package"));owner.layout();return owner;}
  static void healthy(){check(FeatureSettings.errors.isEmpty(),"no swallowed hook errors "+FeatureSettings.errors);}
  static void shape(PerformanceMonitorFloatingWindow o,int mask,boolean on){
@@ -434,6 +445,10 @@ public class TestMonitorRuntime {
    for(int i=0;i<5;i++)eq(i,(Integer)o.call(HIT,(i+.5f)*o.fullWidth()/5f),"disabled stock hit after sensor use "+i);
    FeatureSettings.on=true;FeatureSettings.selection=String.join(",",GamePerformanceMonitorConfig.items());
    android.util.DisplayMetrics.width=320;FeatureSettings.fire();o.layout();eq(320,o.fullWidth(),"all nine items fit current display width");
+   o.call(ADD,"reopened.game");o.layout();
+   eq(9,o.content().getChildCount(),"reopened full window retains nine items");
+   for(int i=0;i<9;i++)eq(View.VISIBLE,o.content().getChildAt(i).getVisibility(),"reopened item visible "+i);
+   eq(5,o.nativeItems().size(),"OEM click list remains five after reopen");
    FeatureSettings.on=false;FeatureSettings.fire();eq(PerformanceMonitorFloatingWindow.originalWidth(),o.fullWidth(),"disabling restores native geometry");
    for(int i=0;i<5;i++)eq(PerformanceMonitorFloatingWindow.CELL_WIDTHS[i],o.content().getChildAt(i).getLayoutParams().width,"native cell width restored");
    android.util.DisplayMetrics.width=10000;healthy();
@@ -466,7 +481,7 @@ public class TestMonitorRuntime {
 
 
 def oem_source(variant):
-    positive = variant in ("16", "17", "both", "fallback16", "compact")
+    positive = variant in ("16", "17", "both", "fallback16", "compact", "16.5")
     active = 16 if variant in ("16", "fallback16") else 17
     routes = (16, 17) if variant in ("both", "fallback16", "mixed") else (active,)
     if variant == "incomplete16":
@@ -475,10 +490,14 @@ def oem_source(variant):
     names = {}
     for i, (key, kind, modern, legacy) in enumerate(FIELDS):
         if variant == "compact":modern={"j":"d","m":"g","n":"h","o":"i","J":"D","L":"F","R":"L","v":"p","U":"O","V":"P","h":"b","k":"e","w":"q","S":"M","H":"B","I":"C"}[modern]
+        if variant in ("16.5", "incomplete165", "wrongType165", "static165"):
+            modern = FIELDS_165[key]
+        if variant == "wrongType165" and key == "nativeItems":
+            kind = "int"
         names[key] = legacy if active == 16 else modern
         for route in routes:
             name = legacy if route == 16 else modern
-            if variant == "incomplete16" and key == "pointX":
+            if variant in ("incomplete16", "incomplete165") and key == "pointX":
                 continue
             if variant == "mixed" and route != (16 if i % 2 else 17):
                 continue
@@ -499,7 +518,8 @@ def oem_source(variant):
             used.add(name)
             if not positive:
                 fallback = "" if result == "void" else "return 0;" if result == "int" else "return null;"
-                wrappers.append(f" public {result} {name}({parameters}){{{fallback}}}")
+                modifier = "static " if variant == "static165" and key == "fade" else ""
+                wrappers.append(f" public {modifier}{result} {name}({parameters}){{{fallback}}}")
                 continue
             expression = f'nativeCall("{name}",new Class<?>[]{{{signature}}},new Object[]{{{"value" if parameters else ""}}},a->{{{body}}})'
             statement = expression + ";" if result == "void" else f"return ({'Integer' if result == 'int' else result})" + expression + ";"
@@ -528,7 +548,8 @@ public class TestMonitorRuntime {public static void main(String[] args){
  if(!FeatureSettings.listeners.isEmpty())throw new AssertionError("invalid contract created runtime listener");
  System.out.println("PASS @@VARIANT@@ rejected with zero hooks");}}
 """.replace("@@VARIANT@@", variant)
-    result = HARNESS.replace("@@VARIANT@@", variant).replace("@@ROUTE@@", "compact-fields" if variant == "compact" else f"GameAssist{active}")
+    route = {"16.5": "GameAssist16.5", "compact": "compact-fields"}.get(variant, f"GameAssist{active}")
+    result = HARNESS.replace("@@VARIANT@@", variant).replace("@@ROUTE@@", route)
     for key, name in names.items():
         result = result.replace(f"@@{key}@@", name)
     return result
@@ -538,7 +559,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jdk", help="JDK bin directory (or JDK installation directory)")
     parser.add_argument("--hook-source", type=Path, help="Alternative Hook source for a temporary regression control")
-    parser.add_argument("--variant", nargs="+", choices=("16", "17", "compact", "both", "fallback16", "incomplete16", "incomplete17", "mixed"),
+    parser.add_argument("--variant", nargs="+", choices=VARIANTS,
                         help="Run selected variants; defaults to the complete contract/lifecycle suite")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
@@ -561,7 +582,7 @@ def main():
             raise RuntimeError(f"Cannot find real GameOptions key: {name}")
         constants.append(f'public static final String {name}="{match.group(1)}";')
     with tempfile.TemporaryDirectory(prefix="ls-monitor-runtime-") as temp:
-        for variant in args.variant or ("16", "17", "compact", "both", "fallback16", "incomplete16", "incomplete17", "mixed"):
+        for variant in args.variant or VARIANTS:
             target = Path(temp) / variant
             source, names, positive, active = oem_source(variant)
             generated = dict(STUBS)

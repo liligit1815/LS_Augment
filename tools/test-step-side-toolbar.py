@@ -15,7 +15,7 @@ code=r'''
 package ls.augment.com.step;
 import java.util.*;
 public class SidebarCases {
- static class StepRuntime {static void diagnostic(String a,String b){}}
+ static class StepRuntime {static boolean awake=true;static boolean interactive(Object c){return awake;}static void diagnostic(String a,String b){}}
  static class android {static class util {static class Log {static String getStackTraceString(Throwable t){return t.toString();}}}}
  static int checks;
  static void check(boolean yes,String why){checks++;if(!yes)throw new AssertionError(why);}
@@ -64,8 +64,14 @@ public class SidebarCases {
  static class PixelFormat {static final int TRANSLUCENT=-3;}
  static class Gravity {static final int TOP=1,LEFT=2;}
  static class StepMaterial {static final int STATUS_BAR_SUB_PANEL=2017;}
- static class Host {boolean toolbarAutoCollapse=true;void close(String reason){}void log(String reason){}}
- static class Owner {Host host=new Host();boolean closed;int actions,errors;void checkAction(){actions++;}void note(RuntimeException e){errors++;}}
+ static class Fence {boolean busy;boolean busy(){return busy;}}
+ static class Host {boolean toolbarAutoCollapse=true,ready=true,closed,closing;Fence fence=new Fence();int exits;
+ void close(String reason){if(!reason.equals("手动退出工作区"))throw new AssertionError(reason);exits++;}void log(String reason){}}
+ static class Owner {Host host=new Host();boolean closed,user=true;int actions,errors;boolean currentUser(){return user;}void checkAction(){actions++;if(!host.ready||host.fence.busy)throw new IllegalStateException();}void note(RuntimeException e){errors++;}}
+ static class StepGlyph {}
+ static class ToolbarItem {java.util.function.Consumer<ToolbarItem> listener;ToolbarItem(StepGlyph g,String c,String t){}
+  void setOnClickListener(java.util.function.Consumer<ToolbarItem> l){listener=l;}boolean isEnabled(){return true;}}
+ static class Cell {ToolbarItem view;Cell(ToolbarItem v,String t,String n,Object o,StepGlyph g){view=v;}}
  static class Lamp {float phase=1;void phase(float value){phase=value;}}
  static class Level {void releasePreview(){}}
  static class Drawer {
@@ -78,7 +84,9 @@ public class SidebarCases {
   Runnable afterClose;ValueAnimator animator,lampAnimator;
   final Lamp leftLamp=new Lamp(),rightLamp=new Lamp();final Level brightness=new Level(),volume=new Level();final Runnable states=()->{};
   ViewTreeObserver.OnPreDrawListener motionReady;Runnable motionStart;
-  boolean usable(){return allowed && !closed && !owner.closed;}
+  boolean canOpen(){return allowed && !closed && !owner.closed;}boolean usable(){return allowed && !closed && !owner.closed;}
+  Object context=new Object();List<Cell> cells=new ArrayList<>();StepGlyph icon(String n,String t){return new StepGlyph();}
+  String toolCaption(String n,String t){return t;}
   void refreshApps(){}void refreshTools(){}void refreshStates(){}
   METHODS
  }
@@ -180,11 +188,18 @@ public class SidebarCases {
   float held=lit.leftLamp.phase;sweep.end();near(lit.leftLamp.phase,held,"cancelled lamp callback cannot relight panel");
   lit.animator.end();lit.setOpen(true);near(lit.leftLamp.phase,0,"fresh opening resets entry illumination");
   lit.animator.end();lit.close();check(lit.lampAnimator==null&&lit.root.posted.isEmpty(),"dispose clears lamp and status callbacks");
+  for(boolean collapse:new boolean[]{true,false})for(boolean workspaceReady:new boolean[]{true,false})for(boolean busy:new boolean[]{true,false}){
+   Drawer exitDrawer=new Drawer();exitDrawer.progress=1;exitDrawer.owner.host.toolbarAutoCollapse=collapse;exitDrawer.owner.host.ready=workspaceReady;exitDrawer.owner.host.fence.busy=busy;
+   Cell exit=exitDrawer.toolCell("退出 Step","workspaceExit",()->exitDrawer.owner.host.close("手动退出工作区"));
+   exit.view.listener.accept(exit.view);check(exitDrawer.owner.host.exits==1 && exitDrawer.owner.actions==0,"exit reached ordinary action prerequisites");
+   exitDrawer.owner.user=false;exit.view.listener.accept(exit.view);exitDrawer.owner.user=true;StepRuntime.awake=false;exit.view.listener.accept(exit.view);
+   StepRuntime.awake=true;exitDrawer.owner.host.closing=true;exit.view.listener.accept(exit.view);check(exitDrawer.owner.host.exits==1,"exit accepted wrong user, locked or closing session");
+  }
   System.out.println("PASS "+checks+" production sidebar lifecycle, interruption, input and workspace checks");
  }
 }
 '''
-signatures=['    static boolean physical(CharSequence', '    static boolean physical(int', '    WindowManager.LayoutParams params(', '    void attach(', '    boolean handleContains(', '    boolean ownsGesture(',
+signatures=['    Cell toolCell(', '    private boolean canExit(', '    static boolean physical(CharSequence', '    static boolean physical(int', '    WindowManager.LayoutParams params(', '    void attach(', '    boolean handleContains(', '    boolean ownsGesture(',
             '    void setChromeAlpha(', '    void afterClose(', '    void runAction(', '    void setOpen(', '    void stopMotion(', '    void startLamp(', '    void stopLamp(', '    void apply(',
             '    void finish(', '    boolean panelSwipe(', '    void add(', '    void remove(', '    @Override public void close(']
 code=code.replace('HANDLE_WIDTH',str(round(int(re.search(r'edgeWidth=owner.dp\((\d+)\)',source)[1])*3.25)))

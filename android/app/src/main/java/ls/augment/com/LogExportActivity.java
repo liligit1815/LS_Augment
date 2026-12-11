@@ -63,9 +63,7 @@ public final class LogExportActivity extends Activity {
         void collect(boolean resume){new Thread(()->{try{
             file=LogExportCache.acquire(context.getCacheDir(),file.getName(),System.currentTimeMillis());leased=true;
             if(!resume||!file.isFile()){
-                byte[] bytes=DiagnosticExport.build(context).getBytes(StandardCharsets.UTF_8);
-                if(bytes.length>LogExportCache.MAX_FILE_BYTES)throw new IOException("export_size_limit");
-                Files.write(file.toPath(),bytes);
+                DiagnosticExport.write(context,file,()->discard);
             }
             main.post(()->{if(discard){release();return;}phase=1;if(pendingSave!=null){Uri uri=pendingSave;pendingSave=null;save(uri);}notifyOwner();});
         }catch(Exception error){main.post(()->fail("日志收集失败："+error.getClass().getSimpleName()));}},"duo-log-collect").start();}

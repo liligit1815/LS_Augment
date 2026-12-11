@@ -92,6 +92,13 @@ public final class GlassIcon extends Drawable {
                 Path heart=new Path();heart.moveTo(12,21);heart.cubicTo(-7,8,6,-3,12,6);heart.cubicTo(18,-3,31,8,12,21);canvas.drawPath(heart,paint);break;
             case "people":
                 canvas.drawCircle(9,7,3,paint);canvas.drawArc(3,13,15,25,180,180,false,paint);canvas.drawArc(14,4,20,10,-90,180,false,paint);canvas.drawArc(13,13,23,25,-90,90,false,paint);break;
+            case "bug":
+                canvas.drawRoundRect(7,7,17,20,5,5,paint);
+                path(canvas,9,7,7,4);path(canvas,15,7,17,4);
+                for(int y=10;y<=16;y+=3){path(canvas,4,y,7,y);path(canvas,17,y,20,y);}break;
+            case "bulb":
+                canvas.drawArc(5,2,19,16,150,240,false,paint);
+                path(canvas,6,12,9,17,9,19,15,19,15,17,18,12);path(canvas,10,22,14,22);break;
             case "document":
                 path(canvas,5,2,14,2,20,8,20,22,5,22,5,2);path(canvas,14,2,14,8,20,8);path(canvas,9,12,16,12);path(canvas,9,17,16,17);break;
             case "shield":

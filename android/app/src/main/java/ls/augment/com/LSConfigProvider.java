@@ -225,7 +225,13 @@ public final class LSConfigProvider extends ContentProvider {
             try { return FanTileControl.call(getContext(), method, arg, extras); }
             finally { Binder.restoreCallingIdentity(identity); }
         }
-        if ("runtime_snapshot".equals(method)) return RuntimeStateStore.snapshot(getContext());
+        if ("runtime_snapshot".equals(method)) {
+            Bundle runtime = RuntimeStateStore.snapshot(getContext());
+            TelemetryCapture.decorate(runtime,Binder.getCallingUid(),Binder.getCallingPid(),arg);
+            if(extras!=null)TelemetryCapture.competitiveObservation(Binder.getCallingUid(),Binder.getCallingPid(),arg,extras);
+            LiveDiagnosticValues.decorate(runtime);
+            return runtime;
+        }
         if ("crash_fuse".equals(method)) {
             if (Binder.getCallingUid() != Process.SYSTEM_UID) return result;
             long identity = Binder.clearCallingIdentity();
@@ -261,13 +267,21 @@ public final class LSConfigProvider extends ContentProvider {
         }
         if ("telemetry".equals(method)) return DiagnosticStore.record(getContext(),extras);
         if ("debug_export_logs".equals(method) && BuildConfig.DEBUG && (Binder.getCallingUid()==Process.myUid()||Binder.getCallingUid()==Process.ROOT_UID)) {
-            long identity=Binder.clearCallingIdentity();try {
-                long boundary=LogHistory.cutoff(getContext());byte[] bytes=DiagnosticExport.build(getContext()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            long identity=Binder.clearCallingIdentity();
+            java.io.File staging=null;
+            try {
+                long boundary=LogHistory.cutoff(getContext());
+                staging=LogExportCache.acquire(getContext().getCacheDir(),"duo-log-"+java.util.UUID.randomUUID()+".txt",System.currentTimeMillis());
+                DiagnosticExport.write(getContext(),staging,()->false);
                 synchronized(LogHistory.LOCK){
                     if(boundary!=LogHistory.cutoff(getContext()))throw new IllegalStateException("日志已清空，请重新导出");
-                    java.io.File file=new java.io.File(getContext().getFilesDir(),"last-diagnostic-export.txt");java.nio.file.Files.write(file.toPath(),bytes);result.putString("path",file.getPath());
+                    java.io.File file=new java.io.File(getContext().getFilesDir(),"last-diagnostic-export.txt");
+                    java.nio.file.Files.move(staging.toPath(),file.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    result.putString("path",file.getPath());
                 }
-            } catch(Exception e){result.putString("error",e.toString());} finally {Binder.restoreCallingIdentity(identity);}return result;
+            } catch(Exception e){result.putString("error",e.toString());}
+            finally {LogExportCache.release(staging);Binder.restoreCallingIdentity(identity);}
+            return result;
         }
         if ("hardware_telemetry".equals(method)) {
             int uid=Binder.getCallingUid();
@@ -417,8 +431,7 @@ public final class LSConfigProvider extends ContentProvider {
             return ProviderDiagnostics.reply(recorded);
         }
         if ("diagnostic_get".equals(method) && arg != null && arg.startsWith("ls_augment_")) {
-            result.putString("value", getContext().getSharedPreferences(AppConfig.DIAGNOSTICS, 0)
-                    .getString(arg, ""));
+            result.putString("value", AppConfig.diagnosticValue(getContext(),arg));
         }
         return result;
     }

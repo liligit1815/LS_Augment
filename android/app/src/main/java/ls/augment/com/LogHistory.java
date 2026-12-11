@@ -46,7 +46,7 @@ final class LogHistory {
     }
     static boolean currentValue(Context context,String key) {
         long cutoff=cutoff(context);if(cutoff==0)return true;
-        try{return new JSONObject(context.getSharedPreferences(DiagnosticEvidenceStore.STORE,0).getString(key,"{}"))
+        try{return new JSONObject(DiagnosticEvidenceStore.metadata(context,key))
                 .optLong("observedAt")>cutoff;}catch(JSONException error){return false;}
     }
 }

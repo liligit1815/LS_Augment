@@ -18,21 +18,18 @@ final class LiftArcRuntime {
     private static int errors;
     private static final long PROCESS_STARTED_AT = android.os.SystemClock.elapsedRealtime();
     private static String lastStatus="";
-    private static boolean heartbeatStarted;
+    private static volatile boolean bootReadStarted;
     private static volatile int bootCount=-1;
-    private static final Runnable HEARTBEAT = new Runnable() {
-        @Override public void run() {
-            publish(true);
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this,30_000);
-        }
-    };
+    static void requestObservation() {
+        if(!bootReadStarted)return;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(()->publish(true));
+    }
     private static String reason="等待系统界面建立锁屏适配";
     static void bind(LiftArcConfig value,Context ctx) {
         if(config==value&&context==ctx)return;
         config=value; context=ctx;
-        if(!heartbeatStarted) {
-            heartbeatStarted=true;
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(HEARTBEAT,30_000);
+        if(!bootReadStarted) {
+            bootReadStarted=true;
             new Thread(() -> {
                 try { bootCount=android.provider.Settings.Global.getInt(ctx.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1); }
                 catch(RuntimeException unavailable) { }

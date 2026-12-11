@@ -29,7 +29,7 @@ STUBS = {
     'android/os/Process.java': '''package android.os;public class Process{public static int myPid(){return 4595;}public static long getStartElapsedRealtime(){return 10;}}''',
     'android/net/Uri.java': '''package android.net;public class Uri{public static Uri parse(String s){return new Uri();}}''',
     'android/content/Context.java': '''package android.content;public class Context{public final ContentResolver resolver=new ContentResolver();public ContentResolver getContentResolver(){return resolver;}}''',
-    'android/content/ContentResolver.java': '''package android.content;import android.os.Bundle;import android.net.Uri;import java.util.*;public class ContentResolver{public long historyCutoff;public boolean accept=true,fail,nullReply,retryable=true;public String error="",detailFailure="",providerStage="";public RuntimeException thrown;public final List<Bundle> calls=new ArrayList<>();public Bundle call(Uri uri,String method,String arg,Bundle extras){calls.add(extras);if(thrown!=null)throw thrown;if(fail)throw new IllegalStateException("fixture provider unavailable account=private-secret");if(nullReply)return null;Bundle reply=new Bundle();reply.putLong("historyCutoff",historyCutoff);reply.putBoolean("ok",accept);reply.putBoolean("retryable",retryable);reply.putString("error",error);reply.putString("detailFailure",detailFailure);reply.putString("providerStage",providerStage);return reply;}}''',
+    'android/content/ContentResolver.java': '''package android.content;import android.os.Bundle;import android.net.Uri;import java.util.*;public class ContentResolver{public long epoch,historyCutoff;public boolean accept=true,fail,nullReply,retryable=true;public String error="",detailFailure="",providerStage="";public RuntimeException thrown;public final List<Bundle> calls=new ArrayList<>();public Bundle call(Uri uri,String method,String arg,Bundle extras){calls.add(extras);if(thrown!=null)throw thrown;if(fail)throw new IllegalStateException("fixture provider unavailable account=private-secret");if(nullReply)return null;Bundle reply=new Bundle();reply.putLong("telemetryEpoch",epoch);reply.putLong("historyCutoff",historyCutoff);reply.putBoolean("ok",accept);reply.putBoolean("retryable",retryable);reply.putString("error",error);reply.putString("detailFailure",detailFailure);reply.putString("providerStage",providerStage);return reply;}}''',
     'android/util/Log.java': '''package android.util;public class Log{public static final int ERROR=6,WARN=5,INFO=4;public static int printed;public static boolean throwPrint;public static int e(String t,String s){return 0;}public static int w(String t,String s,Throwable e){return 0;}public static int println(int p,String t,String s){if(throwPrint)throw new IllegalStateException("fixture log transport");printed++;return 0;}public static boolean isLoggable(String t,int p){return false;}}''',
     'ls/augment/com/BuildConfig.java': '''package ls.augment.com;public class BuildConfig{public static final String VERSION_NAME="test-current";public static final boolean DEBUG=false;}''',
     'ls/augment/com/hook/FeatureSettings.java': '''package ls.augment.com.hook;import android.content.Context;final class FeatureSettings{static boolean addSnapshotListener(android.content.Context c,Runnable r){return true;}static Context context;private static final java.util.concurrent.ConcurrentHashMap<String,String> DIAGNOSTIC_VALUES=new java.util.concurrent.ConcurrentHashMap<>();static void cacheGrid(String value){DIAGNOSTIC_VALUES.put("ls_augment_launcher_grid_runtime",value);}static final String SHOULDER_DIAGNOSTICS="shoulder",AI_TRIGGER_DIAGNOSTICS="ai";static Context from(Object o){return context;}static boolean enabled(Context c,String k){return false;}static String diagnosticWriterState(){return "pending=1;expired=0";}__GRID_MEMORY_GETTER__}''',
@@ -56,9 +56,10 @@ public final class TestHookTelemetryDelivery{
  public static void main(String[] args)throws Exception{
   ((ScheduledExecutorService)field("worker")).shutdownNow();
   Method delayMethod=HookTelemetry.class.getDeclaredMethod("nextPublishDelay");delayMethod.setAccessible(true);
-  yes(((Long)delayMethod.invoke(null))==45000,"idle writer uses one low-frequency liveness heartbeat, within 60-second freshness");
+  yes(((Long)delayMethod.invoke(null))==-1,"new hosts start with no recurring idle work");
   android.os.SystemClock.now=1000;FeatureSettings.context=new Context();publishAfter(0);
   yes(FeatureSettings.context.getContentResolver().calls.size()==1,"first boot receipt is not postponed by idle throttling");
+  yes((Long)delayMethod.invoke(null)==45000,"a receiver without negotiated capabilities keeps its original liveness interval");
   FeatureSettings.context=null;android.os.SystemClock.now=100000;
 
   @SuppressWarnings("unchecked") ArrayBlockingQueue<String[]> queue=(ArrayBlockingQueue<String[]>)field("trace");
@@ -193,6 +194,18 @@ public final class TestHookTelemetryDelivery{
   yes(counters.values().stream().allMatch(c->c.hits.get()==0&&c.failures().total==0),"all callback counters reset without unregistering hooks");
   HookTelemetry.liftArc("WARN","new queued record");publish();
   yes(events(resolver).length()==1&&payload(resolver).contains("new queued record")&&!payload(resolver).contains("old queued record"),"new events publish after adopting boundary");
+  resolver.historyCutoff=0;resolver.epoch=12;Bundle runtime=new Bundle();runtime.putLong("telemetryEpoch",12);
+  HookTelemetry.runtimeRequest(runtime);publish();
+  yes("receipt".equals(snapshot(resolver).getString("snapshotKind"))&&!snapshot(resolver).has("hooks"),"registration uses compact receipt");
+  beforeCalls=resolver.calls.size();
+  for(int i=0;i<720;i++){HookTelemetry.runtimeRequest(runtime);publishAfter(5000);}
+  yes(beforeCalls==resolver.calls.size()&&(Long)delayMethod.invoke(null)==-1,"one hour of unchanged configuration has zero telemetry IPC and no scheduled publish");
+  Field aiFlag=HookTelemetry.class.getDeclaredField("ai");aiFlag.setAccessible(true);aiFlag.setBoolean(null,true);
+  yes((Long)delayMethod.invoke(null)==-1,"enabled detail without events does not wake writer");
+  HookTelemetry.liftArc("INFO","new protocol event");publish();yes(!snapshot(resolver).has("hooks")&&events(resolver).length()==1,"real events do not serialize hooks");
+  runtime.putLong("telemetryCapture",7);HookTelemetry.runtimeRequest(runtime);publish();
+  yes(snapshot(resolver).has("hooks")&&resolver.calls.get(resolver.calls.size()-1).getLong("telemetryCapture",0)==7,"explicit export carries full hooks and window token");
+  beforeCalls=resolver.calls.size();HookTelemetry.runtimeRequest(runtime);publish();yes(beforeCalls==resolver.calls.size(),"same window answered once");
   System.out.println("PASS actual HookTelemetry delivery: "+checks+" checks (bounded queue, real publish method; provider double)");
  }
 }

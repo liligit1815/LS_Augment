@@ -9,7 +9,34 @@ import java.util.*;
 
 /** A real, fresh, bounded collection. Missing evidence is never interpreted as success. */
 final class DiagnosticExport {
-    static String build(Context context){
+    static void write(Context context, File destination, java.util.function.BooleanSupplier cancelled) throws IOException {
+        try(FileOutputStream stream=new FileOutputStream(destination)){
+            render(context,new Report(stream,cancelled));
+        }
+    }
+
+    private static final class Report {
+        final FileOutputStream stream;
+        final java.util.function.BooleanSupplier cancelled;
+        long bytes;
+        Report(FileOutputStream stream,java.util.function.BooleanSupplier cancelled){
+            this.stream=stream;this.cancelled=cancelled;
+        }
+        void drain(StringBuilder section) throws IOException {
+            if(cancelled.getAsBoolean())throw new InterruptedIOException("export_cancelled");
+            for(int start=0;start<section.length();){
+                int end=Math.min(section.length(),start+8192);
+                if(end<section.length()&&Character.isHighSurrogate(section.charAt(end-1)))end--;
+                byte[] chunk=section.substring(start,end).getBytes(StandardCharsets.UTF_8);
+                if(bytes+chunk.length>LogExportCache.MAX_FILE_BYTES)throw new IOException("export_size_limit");
+                stream.write(chunk);bytes+=chunk.length;start=end;
+            }
+            section.setLength(0);
+            if(section.capacity()>128*1024)section.trimToSize();
+        }
+    }
+
+    private static void render(Context context,Report report)throws IOException {
         long historyCutoff=LogHistory.cutoff(context);
         long start=System.currentTimeMillis();StringBuilder out=new StringBuilder();AppConfig config=new AppConfig(context);
         boolean ai=config.getBoolean(ConfigSchema.AI_TRIGGER_DIAGNOSTICS),shoulder=config.getBoolean(ConfigSchema.SHOULDER_DIAGNOSTICS);
@@ -66,26 +93,37 @@ final class DiagnosticExport {
         out.append(MigrationCompatibility.describe(context)).append('\n');
         for(Map.Entry<String,String> e:config.snapshot().entrySet())appendDiagnosticValue(out,e.getKey(),e.getValue());
         out.append("\n===== PER-PROCESS HOOK EVIDENCE =====\n");Set<String> observed=new HashSet<>();
-        Map<String,?> snapshots=context.getSharedPreferences("hook-processes",0).getAll();
+        report.drain(out);
+        Map<String,Object> snapshots=new LinkedHashMap<>(context.getSharedPreferences("hook-processes",0).getAll());
+        LiveDiagnosticValues.requestForExport();
+        Map<String,String> collected=TelemetryCapture.collect();
+        snapshots.putAll(collected);
+        out.append("freshCaptureProcesses=").append(collected.size()).append("; unanswered processes have unknown current counters\n");
         long snapshotsWall=System.currentTimeMillis(),snapshotsElapsed=android.os.SystemClock.elapsedRealtime();
         int snapshotsBoot=RuntimeEnvironment.bootCount(context);
         if(snapshots.isEmpty())out.append("NOT_COLLECTED: 没有进程快照，请重启相关作用域并复现；也可能模块未加载或进程无法访问诊断接口。\n");
-        for(Object value:snapshots.values())try{
-            JSONObject snapshot=new JSONObject(value.toString());int pid=snapshot.getInt("pid");String name=snapshot.optString("process");
-            boolean systemServer=name.equals("system")&&"system_server".equals(live.get(pid))&&snapshot.optInt("sourceUid")==1000;
-            if(systemServer)snapshot.put("hostedPackage",snapshot.optString("package")).put("package","system");
-            boolean current=DiagnosticEvidencePolicy.currentProcessSnapshot(snapshot.optString("moduleVersion"),
-                BuildConfig.VERSION_NAME,pid,name.equals(live.get(pid))||systemServer,snapshot.optBoolean("moduleLoaded"),
-                snapshot.optLong("moduleLoadedElapsed"),snapshotsElapsed,snapshot.optLong("receivedAt"),snapshotsWall,
-                snapshot.optInt("receivedBoot",-1),snapshotsBoot);
-            snapshot.put("currentEvidence",current).put("evidenceStatus",current?"CURRENT_PROCESS_SNAPSHOT":"STALE_OR_STOPPED_OR_UNVERIFIED");
-            if(current)observed.addAll(currentPackages(snapshot));
-            compactHooks(snapshot,current);
-            out.append(snapshot.toString(2)).append('\n');
-        }catch(Exception e){out.append("snapshot_parse_error=").append(e.getClass().getSimpleName()).append('\n');}
+        for(Object value:snapshots.values()){
+            report.drain(out);
+            try{
+                JSONObject snapshot=new JSONObject(value.toString());int pid=snapshot.getInt("pid");String name=snapshot.optString("process");
+                boolean systemServer=name.equals("system")&&"system_server".equals(live.get(pid))&&snapshot.optInt("sourceUid")==1000;
+                if(systemServer)snapshot.put("hostedPackage",snapshot.optString("package")).put("package","system");
+                boolean current=collected.containsKey("pid_"+pid)&&DiagnosticEvidencePolicy.currentProcessSnapshot(snapshot.optString("moduleVersion"),
+                    BuildConfig.VERSION_NAME,pid,name.equals(live.get(pid))||systemServer,snapshot.optBoolean("moduleLoaded"),
+                    snapshot.optLong("moduleLoadedElapsed"),snapshotsElapsed,snapshot.optLong("receivedAt"),snapshotsWall,
+                    snapshot.optInt("receivedBoot",-1),snapshotsBoot);
+                snapshot.put("currentEvidence",current).put("evidenceStatus",current?"CURRENT_PROCESS_SNAPSHOT":"STALE_OR_STOPPED_OR_UNVERIFIED");
+                if(current)observed.addAll(currentPackages(snapshot));
+                compactHooks(snapshot,current);
+                out.append(snapshot.toString(2)).append('\n');
+            }catch(Exception e){out.append("snapshot_parse_error=").append(e.getClass().getSimpleName()).append('\n');}
+        }
         for(String pkg:HookTargetRegistry.packages())if(!observed.contains(pkg))out.append(pkg).append(": current module/registration/hit/result = UNKNOWN (no current snapshot)\n");
         out.append("\n===== FEATURE LATEST VALUES (same keys replace previous values; may be stale) =====\n");
-        Map<String,?> diagnostic=context.getSharedPreferences(AppConfig.DIAGNOSTICS,0).getAll();
+        Map<String,Object> diagnostic=new LinkedHashMap<>(context.getSharedPreferences(AppConfig.DIAGNOSTICS,0).getAll());
+        diagnostic.keySet().removeIf(LiveDiagnosticValues::owns);
+        DiagnosticEvidenceStore.materializeCompetitive(context);
+        LiveDiagnosticValues.copyTo(diagnostic);
         for(String key:new TreeSet<>(diagnostic.keySet()))if(LogHistory.currentValue(context,key))appendDiagnosticValue(out,key,String.valueOf(diagnostic.get(key)));
         out.append("\n===== FEATURE VALUE ATTRIBUTION (older observations are not current results) =====\n");
         for(String key:new TreeSet<>(diagnostic.keySet())) {
@@ -100,10 +138,13 @@ final class DiagnosticExport {
         file(out,context,"BASIC","ls_augment.log",192*1024,"basic");
         file(out,context,"STARTUP_RUNTIME; includes FAN_*, ASSIST_*, EXTRA_DIM_* and ISLAND_MUSIC_* release runtime transitions; session/sequence identify retries; retained history is not current execution proof",
                 StartupDiagnostics.FILE,2*1024*1024,"startup");
+        report.drain(out);
         appendLiftArcLog(out,context);
         appendShoulderSwitchLog(out,context);
+        report.drain(out);
         appendAtomicWorkbenchLog(out,context);
         appendAppCrashLog(out,context);
+        report.drain(out);
         BootEvidenceCapture.appendForExport(out,context);
         // Cleanup failures need process death and graphics evidence even when AI /
         // shoulder detail switches are off. Read buffers without clearing them.
@@ -118,6 +159,7 @@ final class DiagnosticExport {
         source(out,"RECORDER_EXIT_INFO; historical entries; match PID, user and reproduction time",
                 RootShell.run("dumpsys activity exit-info com.android.ztescreenshot",null,6,128*1024),128*1024);
         }else out.append("historical_exit_summaries=OMITTED_AFTER_LOG_CLEAR; new failures are collected from post-clear logs\n");
+        report.drain(out);
         appendRecorderEvidence(out,context,historyCutoff);
         appendLogcat(out,"CLEANUP_CRASH_GRAPHICS_LOGCAT",DiagnosticLogcat.cleanup(start,historyCutoff,
                 (command,timeout,limit)->RootShell.run(command,null,timeout,limit)),ai,shoulder);
@@ -126,11 +168,12 @@ final class DiagnosticExport {
         {
             appendLogcat(out,"LOGCAT module tags",DiagnosticLogcat.module(start,ai,shoulder,historyCutoff,
                     (command,timeout,limit)->RootShell.run(command,null,timeout,limit)),ai,shoulder);
+            report.drain(out);
             if(historyCutoff==0)appendFrameworkLogs(out,ai,shoulder);
             else out.append("LSPOSED_shared_files=OMITTED_AFTER_LOG_CLEAR; new module events are in scoped logcat\n");
         }
         if(LogHistory.cutoff(context)!=historyCutoff)throw new IllegalStateException("日志在收集期间已清空，请重新导出");
-        out.append("\ncollectionFinished=").append(System.currentTimeMillis()).append("\n");return out.toString();
+        out.append("\ncollectionFinished=").append(System.currentTimeMillis()).append("\n");report.drain(out);
     }
     private static void appendFrameworkLogs(StringBuilder out,boolean ai,boolean shoulder) {
         RootShell.Result listing=RootShell.run("ls -1t /data/adb/lspd/log",null,5,8192);

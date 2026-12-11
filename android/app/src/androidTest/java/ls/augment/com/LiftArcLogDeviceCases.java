@@ -100,16 +100,7 @@ final class LiftArcLogDeviceCases {
                 ScheduledExecutorService worker=(ScheduledExecutorService)workerField.get(null);
                 worker.shutdown();require(worker.awaitTermination(5,TimeUnit.SECONDS),"Fixture telemetry writer did not stop");
                 String current=snapshots.getString(snapshotKey,null);
-                if(!java.util.Objects.equals(current,originalSnapshot)){
-                    require(current!=null,"PID snapshot removed concurrently; not restoring it");
-                    JSONObject owner=new JSONObject(current);
-                    Field started=telemetry.getDeclaredField("startedWall");started.setAccessible(true);
-                    require(owner.optInt("pid")==Process.myPid()&&owner.optInt("sourceUid")==Process.myUid()
-                            &&owner.optLong("moduleLoadedAt")==started.getLong(null),"PID snapshot ownership changed; not restoring it");
-                    SharedPreferences.Editor edit=snapshots.edit();
-                    if(originalSnapshot==null)edit.remove(snapshotKey);else edit.putString(snapshotKey,originalSnapshot);
-                    require(edit.commit(),"Fixture PID snapshot restore failed");
-                }
+                require(java.util.Objects.equals(current,originalSnapshot),"Telemetry rewrote the legacy snapshot file");
                 report.put("fixtureTelemetryStopped",true).put("ownPidSnapshotRestored",true)
                         .put("syntheticLogRecordsRetained",true);
             }catch(Throwable cleanup){

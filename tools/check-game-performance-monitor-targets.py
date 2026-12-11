@@ -2,7 +2,7 @@
 """Check production monitor mappings against real GameAssist APK definitions.
 
 Example: --gameassist GameAssist16.apk --gameassist GameAssist17.apk --output result.json
-Reads the production Access constructor and checks both complete profiles in
+Reads the production Access constructor and checks all complete profiles in
 production order. This validates declared names, exact types/signatures and
 instance access; it does not execute APK code or verify phone behavior.
 """
@@ -94,19 +94,17 @@ def literal(text):
 
 
 def member_names(expression):
-    compact=re.fullmatch(r'compact\s*\?\s*("[^"\\]+")\s*:\s*(.*)',expression,re.DOTALL)
-    if compact:
-        names=member_names(compact.group(2));names[2]=literal(compact.group(1));return names
     if expression.startswith('"'):
-        value = literal(expression)
-        return [value, value, value]
-    match = re.fullmatch(r'name\s*\((.*)\)', expression, re.DOTALL)
-    if not match:
-        raise ValueError('Unsupported production member selector: ' + expression)
-    parts = arguments(match.group(1))
-    if len(parts) != 3 or parts[0] != 'legacy':
-        raise ValueError('Unsupported production name() arguments: ' + expression)
-    return [literal(parts[1]), literal(parts[2]),literal(parts[1])]
+        return [literal(expression)] * 4
+    match = re.fullmatch(r'profile\.(fieldName|methodName)\((.*)\)', expression, re.DOTALL)
+    if match:
+        names = list(map(literal, arguments(match.group(2))))
+        if match.group(1) == 'fieldName' and len(names) == 4:
+            return names
+        if match.group(1) == 'methodName' and len(names) == 2:
+            modern, named = names
+            return [modern, named, modern, modern]
+    raise ValueError('Unsupported production member selector: ' + expression)
 
 
 def descriptor(expression, monitor_type, field_types):
@@ -152,19 +150,17 @@ def production_contracts(source):
         declarations[kind] = {item.strip() for item in match.group(1).split(',')}
     if len(declarations['fields']) != 16 or len(declarations['methods']) != 13:
         raise ValueError('Expected the complete 16-field / 13-method production contract')
-    if not re.search(r'return\s+legacy\s*\?\s*older\s*:\s*modern\s*;', access):
-        raise ValueError('Production name() selection changed; review this parser')
-    resolver = re.search(r'\bstatic\s+Access\s+resolve\s*\(', access)
-    if not resolver:
-        raise ValueError('Missing complete-profile Access resolver')
-    resolver_body, _ = enclosed(access, access.index('{', resolver.end()), '{', '}')
-    order = re.findall(r'new\s+Access\s*\(\s*loader\s*,\s*(false|true)\s*,\s*(false|true)\s*\)', resolver_body)
-    if order != [('false','false'),('true','false'),('false','true')]:
-        raise ValueError('Expected complete old, named and compact profiles')
-    profiles=[{'route':'GameAssist17','legacy':False,'contracts':[]},
-              {'route':'GameAssist16','legacy':True,'contracts':[]},
-              {'route':'compact-fields','legacy':False,'contracts':[]}]
-    constructor = re.search(r'private\s+Access\s*\(\s*ClassLoader\s+loader\s*,\s*boolean\s+legacy\s*,\s*boolean\s+compact\s*\)', access)
+    enum, _ = enclosed(text, text.index('{', text.index('private enum Profile')), '{', '}')
+    routes = re.findall(r'(\w+)\("([^"]+)"\)', enum.split(';', 1)[0])
+    columns = [('MODERN', 'modern'), ('NAMED', 'named'), ('COMPACT', 'compact'), ('V16_5', 'v165')]
+    if ([key for key, _ in routes] != [key for key, _ in columns]
+            or re.findall(r'case (\w+) -> (\w+);', enum) != columns
+            or 'this == NAMED ? named : modern' not in enum
+            or 'for (Profile profile : Profile.values())' not in access
+            or 'return new Access(type, loader, profile)' not in access):
+        raise ValueError('Production profile selectors or precedence changed; review this parser')
+    profiles = [{'route': label, 'legacy': key == 'NAMED', 'contracts': []} for key, label in routes]
+    constructor = re.search(r'private\s+Access\s*\(Class<\?> type, ClassLoader loader, Profile profile\)', access)
     if not constructor:
         raise ValueError('Missing complete-profile Access constructor')
     body, _ = enclosed(access, access.index('{', constructor.end()), '{', '}')

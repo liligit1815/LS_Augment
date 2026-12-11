@@ -68,7 +68,6 @@ EXTRA_TEST = r'''
   }
   void publish(String text){publishSource(text,1000,"system_server",BuildConfig.VERSION_NAME);}
   void publishSource(String text,int uid,String process,String version){String key="ls_augment_atomic_home_readiness_"+f.home.displayId;
-   android.content.ContentProvider.context.getSharedPreferences(AppConfig.DIAGNOSTICS,0).edit().putString(key,text).apply();
    Bundle evidence=new Bundle();evidence.putString("moduleVersion",version);evidence.putString("process",process);evidence.putLong("observedAt",System.currentTimeMillis());evidence.putLong("observedElapsed",SystemClock.elapsedRealtime());
    DiagnosticEvidenceStore.record(android.content.ContentProvider.context,uid,3390,key,text,evidence);
   }
@@ -118,12 +117,12 @@ EXTRA_TEST = r'''
   test("different process cannot impersonate WM",()->{try(Route r=new Route()){r.publishSource(r.good,1000,"com.android.systemui",BuildConfig.VERSION_NAME);r.deny("observation_source");}});
   test("old publisher version cannot impersonate current Hook",()->{try(Route r=new Route()){r.publishSource(r.good,1000,"system_server","old-build");r.deny("observation_source");}});
   test("old boot observation cannot be replayed",()->{try(Route r=new Route()){RuntimeEnvironment.boot++;r.deny("observation_source");}finally{RuntimeEnvironment.boot=585;}});
-  test("sidecar must hash the exact HR1 value",()->{try(Route r=new Route()){android.content.ContentProvider.context.getSharedPreferences(AppConfig.DIAGNOSTICS,0).edit().putString("ls_augment_atomic_home_readiness_"+r.f.home.displayId,r.good.replace("true|true|true","false|true|true")).apply();r.deny("observation_source");}});
-  test("absent evidence cannot authorize a bare HR1",()->{try(Route r=new Route()){android.content.ContentProvider.context.getSharedPreferences(DiagnosticEvidenceStore.STORE,0).edit().putString("ls_augment_atomic_home_readiness_"+r.f.home.displayId,"{}").apply();r.deny("observation_source");}});
+  test("sidecar must hash the exact HR1 value",()->{try(Route r=new Route()){String key="ls_augment_atomic_home_readiness_"+r.f.home.displayId;LiveDiagnosticValues.put(key,r.good.replace("true|true|true","false|true|true"),LiveDiagnosticValues.evidence(key));r.deny("observation_source");}});
+  test("absent evidence cannot authorize a bare HR1",()->{try(Route r=new Route()){LiveDiagnosticValues.put("ls_augment_atomic_home_readiness_"+r.f.home.displayId,r.good,"{}");r.deny("observation_source");}});
   test("live actual VD owner is checked before any report is trusted",()->{try(Route r=new Route()){r.f.context.displays.latest.display.owner=10001;Bundle b=r.f.platform.status();check(!b.getBoolean("home_surface_ready"),"foreign live VD used valid report");}});
   test("live actual HOME task display must still match",()->{try(Route r=new Route()){r.f.home.displayId=0;Bundle b=r.f.platform.status();check(!b.getBoolean("home_surface_ready"),"HOME outside VD reused stale proof");}});
   test("old request generation remains rejected by production Platform",()->{try(Route r=new Route()){r.publish(r.good.substring(0,r.good.lastIndexOf('|')+1)+"0");Bundle b=r.f.platform.status();check(!b.getBoolean("home_surface_ready")&&"observation_generation".equals(b.getString("readiness_reason")),"old generation passed");}});
-  test("expired current report cannot bypass through an earlier true cache",()->{try(Route r=new Route()){check(r.f.platform.status().getBoolean("home_surface_ready"),"initial read failed");SystemClock.now=20001;Bundle b=r.f.platform.status();check(!b.getBoolean("home_surface_ready")&&"observation_source".equals(b.getString("readiness_reason")),"stale true cache survived");check(AtomicWorkbenchDiagnostics.events.stream().anyMatch(s->s.contains("native_home_readiness")&&s.contains("reason=observation_source")),"rejection missing Root diagnostic");}});
+  test("expired current report cannot bypass through an earlier true cache",()->{try(Route r=new Route()){check(r.f.platform.status().getBoolean("home_surface_ready"),"initial read failed");SystemClock.now=20001;Bundle b=r.f.platform.status();check(!b.getBoolean("home_surface_ready")&&"observation_missing".equals(b.getString("readiness_reason")),"stale true cache survived");check(AtomicWorkbenchDiagnostics.events.stream().anyMatch(s->s.contains("native_home_readiness")&&s.contains("reason=observation_missing")),"rejection missing Root diagnostic");}});
   test("first Binder worker waits for main registration session and owner publication",()->{
    TestRootReadinessBridge root=new TestRootReadinessBridge(10055,0,"a".repeat(64));java.util.concurrent.atomic.AtomicReference<String> observed=new java.util.concurrent.atomic.AtomicReference<>();
    java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
@@ -143,7 +142,7 @@ EXTRA_TEST = r'''
 
 def main(drop_provider_reset=False):
     sdk = ROOT / "audit-output/android-sdk/platforms/android-36/android.jar"
-    json_jar = next((Path.home() / ".gradle/caches/modules-2/files-2.1/org.json/json").glob("*/*/*.jar"))
+    json_jar = Path(os.environ["JSON_JAR"]).resolve() if os.environ.get("JSON_JAR") else next((Path.home() / ".gradle/caches/modules-2/files-2.1/org.json/json").glob("*/*/*.jar"))
     sources = SUPPORT["migration_sources"]()
     sources.pop("ls/augment/com/TestAtomicWorkbenchMigration.java")
     sources.update(HOME["BASE"]["SOURCES"])
@@ -170,6 +169,10 @@ def main(drop_provider_reset=False):
     # Compile the new extraction route without granting this readiness fixture
     # a simulated extraction/configuration authority. Any execution must fail.
     sources["ls/augment/com/ConfigSnapshot.java"] = 'package ls.augment.com;final class ConfigSnapshot {final long revision=0;final String checksum="";private ConfigSnapshot(){throw new AssertionError("extraction snapshot outside readiness scope");}}'
+    sources["ls/augment/com/CompetitiveKeyOptions.java"]='package ls.augment.com;class CompetitiveKeyOptions{static final String READY="ls_augment_competitive_key_ready";}'
+    sources["ls/augment/com/TelemetryCapture.java"]='package ls.augment.com;class TelemetryCapture{static android.os.Bundle competitiveReceipt(){return null;}}'
+    sources["ls/augment/com/LogHistory.java"]='package ls.augment.com;class LogHistory{static final Object LOCK=new Object();}'
+    sources["ls/augment/com/LiftArcOptions.java"] = 'package ls.augment.com;final class LiftArcOptions{static final String STATUS="ls_augment_liftarc_status";}'
     sources["ls/augment/com/AppConfig.java"] = 'package ls.augment.com;public class AppConfig {static final String DIAGNOSTICS="diagnostics";public AppConfig(android.content.Context c){}public boolean getBoolean(String key){return false;}ConfigSnapshot configSnapshot(){throw new AssertionError("configuration snapshot outside readiness scope");}}'
     sources["ls/augment/com/AtomicWorkbenchExtractionSystemBridge.java"] = 'package ls.augment.com;final class AtomicWorkbenchExtractionSystemBridge {static android.os.Bundle localState(){throw new AssertionError("extraction bridge outside readiness scope");}}'
     sources["ls/augment/com/AtomicWorkbenchAmapLinkClient.java"] = 'package ls.augment.com;final class AtomicWorkbenchAmapLinkClient{AtomicWorkbenchAmapLinkClient(android.content.Context c,long s){}boolean isClosed(){return false;}void touch(){}void close(){}void routeState(long r,boolean e){}android.os.Bundle merge(android.os.Bundle b){return b;}}'
@@ -205,7 +208,7 @@ def main(drop_provider_reset=False):
         work = Path(temporary)
         data = work / "cases"
         data.mkdir()
-        HOME["compile_run"](work, sources, ["AtomicWorkbenchPlatform.java", "AtomicWorkbenchEngine.java", "AtomicWorkbenchProtocol.java", "AtomicWorkbenchLaunchBridge.java", "AtomicWorkbenchJournal.java", "AtomicWorkbenchProvider.java", "AtomicWorkbenchAmapMemory.java", "AtomicWorkbenchAmapData.java", "AtomicWorkbenchConfig.java", "AtomicWorkbenchReadinessEvidence.java", "DiagnosticEvidenceStore.java", "DiagnosticEvidencePolicy.java"], os.pathsep.join((str(json_jar), str(sdk))), data)
+        HOME["compile_run"](work, sources, ["AtomicWorkbenchPlatform.java", "AtomicWorkbenchEngine.java", "AtomicWorkbenchProtocol.java", "AtomicWorkbenchLaunchBridge.java", "AtomicWorkbenchJournal.java", "AtomicWorkbenchProvider.java", "AtomicWorkbenchAmapMemory.java", "AtomicWorkbenchAmapData.java", "AtomicWorkbenchConfig.java", "AtomicWorkbenchReadinessEvidence.java", "DiagnosticEvidenceStore.java", "LiveDiagnosticValues.java", "DiagnosticEvidencePolicy.java"], os.pathsep.join((str(json_jar), str(sdk))), data)
 
 
 if __name__ == "__main__":

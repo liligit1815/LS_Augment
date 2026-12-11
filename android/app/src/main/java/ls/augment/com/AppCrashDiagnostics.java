@@ -44,8 +44,9 @@ final class AppCrashDiagnostics {
                 case "atomic_workbench_focused": phase = "atomic_workbench_focused"; break;
                 case "atomic_workbench_new_intent": phase = "atomic_workbench_new_intent"; break;
                 case "atomic_workbench_reentered": phase = "atomic_workbench_reentered"; break;
-                default: break;
+                default: return;
             }
+            FeedbackStages.record(value);
         } catch (Throwable ignored) { /* A diagnostic phase must never affect a lifecycle callback. */ }
     }
 

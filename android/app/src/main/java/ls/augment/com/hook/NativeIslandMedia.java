@@ -227,7 +227,7 @@ final class NativeIslandMedia implements AutoCloseable {
                     + ";candidates=" + candidates;
             Object data = target == null ? null : dataFor(target, current);
             if (target == null || target.getPlaybackState() == null || data == null) {
-                remove(); controller = null; lastData = null; lastPlaying = null;
+                lyrics.clear(); remove(); controller = null; lastData = null; lastPlaying = null;
                 report((target == null ? "idle" : "waiting_real_data;pkg=" + target.getPackageName()) + scan); return;
             }
             controller = target;

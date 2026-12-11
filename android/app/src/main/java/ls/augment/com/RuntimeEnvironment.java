@@ -12,7 +12,9 @@ final class RuntimeEnvironment {
     static void record(Context context, int callerUid, String witness) {
         if(callerUid!=1000)return;
         int boot=bootCount(context);
-        context.getSharedPreferences(STORE,0).edit().putInt("boot",boot)
+        SharedPreferences receipt=context.getSharedPreferences(STORE,0);
+        if(receipt.getInt("boot",-1)==boot&&witness.equals(receipt.getString("witness","")))return;
+        receipt.edit().putInt("boot",boot)
                 .putString("witness",witness).putLong("receivedAt",System.currentTimeMillis()).apply();
     }
     static boolean injected(Context context) {
@@ -20,11 +22,12 @@ final class RuntimeEnvironment {
         return ModuleRuntimeStatus.matchesReceipt(receipt.getString("witness",""),
                 BuildConfig.VERSION_NAME,receipt.getInt("boot",-1),bootCount(context));
     }
-    /** Periodic, Binder-authenticated telemetry survives a missed one-shot boot witness. */
+    /** Binder-authenticated system telemetry survives a missed one-shot boot witness. */
     static String telemetryVersion(Context context,String liveSystemPid) {
         if(liveSystemPid==null||!liveSystemPid.matches("[1-9][0-9]*"))return "";
-        String raw=context.getSharedPreferences("hook-processes",0).getString("pid_"+liveSystemPid,"");
         try {
+            String raw=TelemetryCapture.systemReceipt(liveSystemPid);
+            if(raw.isEmpty())raw=context.getSharedPreferences("hook-processes",0).getString("pid_"+liveSystemPid,"");
             org.json.JSONObject snapshot=new org.json.JSONObject(raw);
             String process=snapshot.optString("process"),pkg=snapshot.optString("package");
             if(!("system".equals(process)||"system_server".equals(process))||!("system".equals(pkg)||"android".equals(pkg)))return "";

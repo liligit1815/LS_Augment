@@ -168,15 +168,31 @@ final class UiKit {
         heading.addView(text("让红魔更顺手",14,muted,false),phrase);return heading;
     }
     LinearLayout detailChrome(String fallbackTitle,String scope){
+        return detailChrome(fallbackTitle,scope,false);
+    }
+    LinearLayout compactDetailChrome(String title){
+        return detailChrome(title,null,true);
+    }
+    private LinearLayout detailChrome(String fallbackTitle,String scope,boolean compact){
         ModuleNavigation.register(activity);
         LinearLayout root=new LinearLayout(activity);root.setOrientation(LinearLayout.VERTICAL);root.setBackground(backgroundDrawable());
-        LinearLayout head=header("",true);head.setTag("detail-header");head.setPadding(dp(16),dp(8),dp(16),dp(8));
+        LinearLayout head;
+        if(compact){
+            head=new LinearLayout(activity);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.setPadding(dp(12),0,dp(12),0);
+            head.addView(backButton(),new LinearLayout.LayoutParams(dp(44),dp(44)));
+        }else{
+            head=header("",true);
+            head.setPadding(dp(16),dp(8),dp(16),dp(8));
+        }
+        head.setTag("detail-header");
         if(scope!=null)ScopeRestartDialog.addButton(activity,this,head,scope);
-        root.addView(head,new LinearLayout.LayoutParams(-1,dp(60)));
+        root.addView(head,new LinearLayout.LayoutParams(-1,dp(compact?48:60)));
         String route=ModuleNavigation.route(activity);if(route==null)route="home";
         android.widget.HorizontalScrollView path=new android.widget.HorizontalScrollView(activity);
         path.setTag("page-path");path.setContentDescription("页面路径");path.setHorizontalScrollBarEnabled(false);
-        path.setPadding(dp(20),0,dp(20),0);path.setClipToPadding(false);
+        path.setPadding(dp(compact?10:20),0,dp(compact?4:20),0);path.setClipToPadding(false);
         LinearLayout crumbs=new LinearLayout(activity);crumbs.setGravity(Gravity.CENTER_VERTICAL);
         java.util.List<String> routes=ModuleHierarchy.path(route);
         for(int i=0;i<routes.size();i++){
@@ -189,7 +205,9 @@ final class UiKit {
             else{label.setFocusable(true);label.setBackground(pressable(round(Color.TRANSPARENT,8)));label.setOnClickListener(v->ModuleNavigation.ancestor(activity,destination));}
             crumbs.addView(label,new LinearLayout.LayoutParams(-2,dp(44)));
         }
-        path.addView(crumbs);root.addView(path,new LinearLayout.LayoutParams(-1,dp(44)));
+        path.addView(crumbs,new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_VERTICAL));
+        if(compact)head.addView(path,new LinearLayout.LayoutParams(0,-1,1));
+        else root.addView(path,new LinearLayout.LayoutParams(-1,dp(44)));
         // Keep the current title inside the trailing inset even when the path overflows.
         path.post(()->path.scrollTo(Math.max(0,crumbs.getWidth()+path.getPaddingLeft()
                 +path.getPaddingRight()-path.getWidth()),0));
@@ -346,18 +364,7 @@ final class UiKit {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(56));
         if (back) {
-            ImageButton button = new ImageButton(activity);
-            button.setImageResource(R.drawable.ic_arrow_back);
-            button.setScaleType(ImageView.ScaleType.CENTER);
-            button.setColorFilter(text);
-            button.setPadding(dp(11), dp(11), dp(11), dp(11));
-            button.setBackground(pressable(controlGlass(button,22,IceGlassControlDrawable.NEUTRAL)));
-            button.setContentDescription("返回上一页");
-            button.setOnClickListener(view -> {
-                if (backAction != null) backAction.run();
-                else activity.onBackPressed();
-            });
-            row.addView(button, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            row.addView(backButton(), new LinearLayout.LayoutParams(dp(44), dp(44)));
             LinearLayout.LayoutParams spacer = new LinearLayout.LayoutParams(dp(6), 1);
             row.addView(new View(activity), spacer);
         }
@@ -367,6 +374,21 @@ final class UiKit {
         value.setMaxLines(2);
         row.addView(value, new LinearLayout.LayoutParams(0, -2, 1));
         return row;
+    }
+
+    private ImageButton backButton() {
+        ImageButton button = new ImageButton(activity);
+        button.setImageResource(R.drawable.ic_arrow_back);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setColorFilter(text);
+        button.setPadding(dp(11), dp(11), dp(11), dp(11));
+        button.setBackground(pressable(controlGlass(button,22,IceGlassControlDrawable.NEUTRAL)));
+        button.setContentDescription("返回上一页");
+        button.setOnClickListener(view -> {
+            if (backAction != null) backAction.run();
+            else activity.onBackPressed();
+        });
+        return button;
     }
 
     LinearLayout categoryCard(String ignoredIcon, String title, String description,

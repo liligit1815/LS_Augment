@@ -406,6 +406,9 @@ final class NativeWorkspaceGuard {
                     +Math.max(0,android.os.SystemClock.uptimeMillis()-intent.getLongExtra("sentAt",android.os.SystemClock.uptimeMillis())));
             if(pendingCommit!=null&& !"end".equals(action))throw new IllegalStateException("等待前一次图层提交");
             if(WorkspaceZoom.motion!=null && !"end".equals(action))throw new IllegalStateException("原屏正在转场");
+            if("prepareZoom".equals(action)){
+                WorkspaceZoom.prepare(intent.getBooleanExtra("enter",false),reply);return;
+            }
             if("enterZoom".equals(action) || "exitZoom".equals(action)){
                 if("enterZoom".equals(action)){synchronized(Wm.lock){NativeEntry.prepare(intent);}}
                 WorkspaceZoom.start("enterZoom".equals(action),intent.getLongExtra("starts",android.os.SystemClock.uptimeMillis()),reply);return;
@@ -533,6 +536,10 @@ final class NativeWorkspaceGuard {
             if (active && applyingRoles) finish("任务交接失败回退 ("+action+")："+error);
         }
     }
+    private static Object intentHome(Intent request){
+        Object token=request.getParcelableExtra("homeToken");
+        return token==null?null:liveTask(request.getIntExtra("home",-1),token);
+    }
     static void begin(Intent i, ResultReceiver reply) throws Exception {
         if(!StepRuntime.enabled)throw new IllegalStateException("红魔Step已关闭");
         if (active || Wm.active || ending) throw new IllegalStateException("已有缩放或工作区运行");
@@ -555,7 +562,15 @@ final class NativeWorkspaceGuard {
                 Class.forName("android.view.MagnificationSpec",false,cl));
         int requestedCount=i.getIntExtra("sideCount",SideSlots.DEFAULT_COUNT),requestedInset=i.getIntExtra("layoutInset",0);
         Rect displayBounds=(Rect)call(Wm.display,"getBounds");
-        mainReflow=WorkspaceMainBounds.available;
+        synchronized(Wm.lock){
+            Object focused=call(Wm.display,"getFocusedRootTask");
+            Object home=intentHome(i);
+            boolean foregroundResize=WorkspaceMainBounds.available && WorkspaceMainBounds.handlesSizeChange(focused);
+            boolean homeResize=foregroundResize && (home==focused || WorkspaceMainBounds.handlesSizeChange(home));
+            mainReflow=foregroundResize && homeResize;
+            if(!mainReflow)diagnostic("MAIN_REFLOW","surface_scale;bounds="+WorkspaceMainBounds.available
+                    +";foregroundResize="+foregroundResize+";homeResize="+homeResize);
+        }
         WorkspaceLayout.create(displayBounds.width(),displayBounds.height(),Wm.context.getResources().getDisplayMetrics().density,false,requestedCount,requestedInset,mainReflow);
         NativeEntry.reset();WorkspaceZoom.entered=false;principal=WorkspaceUsers.foreground();
         layoutCount=requestedCount;layoutInset=requestedInset;
@@ -599,7 +614,7 @@ final class NativeWorkspaceGuard {
             }else rememberMain();
         }
         b.putBoolean("left",sideLeft);b.putInt("page",readmitting.page);b.putBoolean("topFace",readmitting.topFace);
-        b.putInt("layoutCount",layoutCount);b.putInt("layoutInset",layoutInset);b.putBoolean("mainReflow",mainReflow);
+        b.putInt("layoutCount",layoutCount);b.putInt("layoutInset",layoutInset);b.putBoolean("mainReflow",mainReflow);b.putBoolean("zoomDraw",WorkspaceMainBounds.nextDraw!=null);
         PhysicalIme.refreshParent();
         WorkspaceGestureGate.keepAlive(owner);
         if(LocalLandscape.available)LocalLandscape.watch(owner);
@@ -661,11 +676,18 @@ final class NativeWorkspaceGuard {
         return task;
     }
     static void restoreMain(ParkedWorkspace scene){
-        TaskIdentity old=scene.main==null?sessionHome:scene.main;
+        // A missing bookmark confers no ownership of HOME. Keep the actual foreground task.
+        if(scene.main==null){rememberMain();return;}
+        TaskIdentity old=scene.main;
         Object task=eligibleMain(old);
-        if(task==null)return;
+        if(task==null){rememberMain();return;}
+        Object focused=call(Wm.display,"getFocusedRootTask");
+        if(task!=focused && (Integer)call(task,"getActivityType")==2 && focused!=null
+                && (Integer)call(focused,"getActivityType")==1){
+            rememberMain(focused);return;
+        }
         try{
-            if(task!=call(Wm.display,"getFocusedRootTask")){
+            if(task!=focused){
                 WorkspaceSnapshots.recordTask(call(Wm.display,"getFocusedRootTask"),"restore_previous_main");
                 Object wct=transaction();call(wct,"reorder",old.token,true);apply(wct);
             }

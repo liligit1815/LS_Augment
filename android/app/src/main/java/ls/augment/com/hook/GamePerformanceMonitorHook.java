@@ -6,6 +6,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -379,46 +380,99 @@ final class GamePerformanceMonitorHook {
         }
     }
 
+    // Declaration order preserves precedence when a target exposes several complete profiles.
+    private enum Profile {
+        MODERN("GameAssist17"), NAMED("GameAssist16"), COMPACT("compact-fields"), V16_5("GameAssist16.5");
+
+        final String label;
+
+        Profile(String label) {
+            this.label = label;
+        }
+
+        String fieldName(String modern, String named, String compact, String v165) {
+            return switch (this) {
+                case MODERN -> modern;
+                case NAMED -> named;
+                case COMPACT -> compact;
+                case V16_5 -> v165;
+            };
+        }
+
+        String methodName(String modern, String named) {
+            return this == NAMED ? named : modern;
+        }
+    }
+
     /** Validate the whole known OEM route before registering any interception. */
-    private static final class Access{
+    private static final class Access {
         final String route;
         final Field context,content,background,shortBackground,fullWidth,currentWidth,shortWidth,layoutParams,shortened,selectedIndex,added,activeRoot,windowManager,pointX,nativeItems,nativeCount;
         final Method init,dimensions,params,showMode,add,backgroundAlpha,hitIndex,click,rectangle,clamp,updateWindow,saveX,fade;
-        static Access resolve(ClassLoader loader)throws ReflectiveOperationException{
-            // Keep the established 17 route first. Resolve a complete contract before
-            // trying 16, so an unfamiliar APK can never combine members from both.
-            try{return new Access(loader,false,false);}
-            catch(ReflectiveOperationException modern){
-                try{return new Access(loader,true,false);}
-                catch(ReflectiveOperationException legacy){
-                    try{return new Access(loader,false,true);}
-                    catch(ReflectiveOperationException compact){compact.addSuppressed(modern);compact.addSuppressed(legacy);throw compact;}
+
+        static Access resolve(ClassLoader loader) throws ReflectiveOperationException {
+            Class<?> type = Class.forName(TYPE, false, loader);
+            StringBuilder missing = new StringBuilder("No complete performance monitor profile");
+            for (Profile profile : Profile.values()) {
+                try {
+                    return new Access(type, loader, profile);
+                } catch (ReflectiveOperationException mismatch) {
+                    missing.append("; ").append(profile.label).append(": ").append(mismatch);
                 }
             }
+            throw new ReflectiveOperationException(missing.toString());
         }
-        private Access(ClassLoader loader,boolean legacy,boolean compact)throws ReflectiveOperationException{
-            route=compact?"compact-fields":legacy?"GameAssist16":"GameAssist17";
-            Class<?> type=Class.forName(TYPE,false,loader);
-            nativeItems=field(type,compact?"B":name(legacy,"H","mViewList"),ArrayList.class);
-            nativeCount=field(type,compact?"C":name(legacy,"I","mViewsSize"),int.class);
-            context=field(type,compact?"d":name(legacy,"j","mContext"),Context.class);content=field(type,compact?"g":name(legacy,"m","mContentLayout"),android.widget.LinearLayout.class);
-            background=field(type,compact?"h":name(legacy,"n","mMonitorBackgroundView"),Class.forName(TYPE.replace("PerformanceMonitorFloatingWindow","CornerRectangle"),false,loader));
-            shortBackground=field(type,compact?"i":name(legacy,"o","mShortenMonitorBackgroundView"),background.getType());fullWidth=field(type,compact?"D":name(legacy,"J","mFixedWidth"),int.class);currentWidth=field(type,compact?"F":name(legacy,"L","mWindowWidth"),int.class);shortWidth=field(type,compact?"L":name(legacy,"R","mShortenViewWidth"),int.class);
-            layoutParams=field(type,compact?"p":name(legacy,"v","mLayoutParams"),WindowManager.LayoutParams.class);shortened=field(type,compact?"O":name(legacy,"U","mIsViewGroupShorten"),boolean.class);selectedIndex=field(type,compact?"P":name(legacy,"V","mLastClickIndex"),int.class);added=field(type,compact?"b":name(legacy,"h","mWindowAdd"),boolean.class);
-            activeRoot=field(type,compact?"e":name(legacy,"k","mFloatLayout"),ViewGroup.class);windowManager=field(type,compact?"q":name(legacy,"w","mWindowManager"),Class.forName("cn.nubia.gameassist.utils.WindowManagerUtil",false,loader));pointX=field(type,compact?"M":name(legacy,"S","mPointX"),int.class);
-            init=method(type,name(legacy,"I","initView"),void.class);dimensions=method(type,name(legacy,"H","initSize"),void.class);params=method(type,name(legacy,"G","initLayoutParams"),WindowManager.LayoutParams.class);
-            showMode=method(type,name(legacy,"v","addOpenOrShortenWindow"),void.class,boolean.class);add=method(type,"addFloatView",void.class,String.class);
-            backgroundAlpha=method(type,name(legacy,"R","setAlpha"),void.class,float.class);hitIndex=method(type,name(legacy,"A","getItemIndex"),int.class,float.class);click=method(type,name(legacy,"N","onItemClick"),void.class,float.class);
-            rectangle=method(background.getType(),"setRectanglePara",void.class,float.class,float.class);clamp=method(type,name(legacy,"w","checkLayoutParams"),void.class);
-            updateWindow=method(windowManager.getType(),name(legacy,"c","updateViewLayout"),void.class,View.class,ViewGroup.LayoutParams.class);
-            saveX=method(type,name(legacy,"Q","saveFloatingX"),void.class,int.class);fade=method(type,name(legacy,"y","fadeLayout"),void.class,boolean.class);
+
+        private Access(Class<?> type, ClassLoader loader, Profile profile) throws ReflectiveOperationException {
+            route = profile.label;
+            nativeItems = field(type, profile.fieldName("H", "mViewList", "B", "D"), ArrayList.class);
+            nativeCount = field(type, profile.fieldName("I", "mViewsSize", "C", "E"), int.class);
+            context = field(type, profile.fieldName("j", "mContext", "d", "f"), Context.class);
+            content = field(type, profile.fieldName("m", "mContentLayout", "g", "i"), android.widget.LinearLayout.class);
+            background = field(type, profile.fieldName("n", "mMonitorBackgroundView", "h", "j"),
+                    Class.forName(TYPE.replace("PerformanceMonitorFloatingWindow", "CornerRectangle"), false, loader));
+            shortBackground = field(type, profile.fieldName("o", "mShortenMonitorBackgroundView", "i", "k"), background.getType());
+            fullWidth = field(type, profile.fieldName("J", "mFixedWidth", "D", "F"), int.class);
+            currentWidth = field(type, profile.fieldName("L", "mWindowWidth", "F", "H"), int.class);
+            shortWidth = field(type, profile.fieldName("R", "mShortenViewWidth", "L", "N"), int.class);
+            layoutParams = field(type, profile.fieldName("v", "mLayoutParams", "p", "r"), WindowManager.LayoutParams.class);
+            shortened = field(type, profile.fieldName("U", "mIsViewGroupShorten", "O", "Q"), boolean.class);
+            selectedIndex = field(type, profile.fieldName("V", "mLastClickIndex", "P", "R"), int.class);
+            added = field(type, profile.fieldName("h", "mWindowAdd", "b", "d"), boolean.class);
+            activeRoot = field(type, profile.fieldName("k", "mFloatLayout", "e", "g"), ViewGroup.class);
+            windowManager = field(type, profile.fieldName("w", "mWindowManager", "q", "s"),
+                    Class.forName("cn.nubia.gameassist.utils.WindowManagerUtil", false, loader));
+            pointX = field(type, profile.fieldName("S", "mPointX", "M", "O"), int.class);
+
+            init = method(type, profile.methodName("I", "initView"), void.class);
+            dimensions = method(type, profile.methodName("H", "initSize"), void.class);
+            params = method(type, profile.methodName("G", "initLayoutParams"), WindowManager.LayoutParams.class);
+            showMode = method(type, profile.methodName("v", "addOpenOrShortenWindow"), void.class, boolean.class);
+            add = method(type, "addFloatView", void.class, String.class);
+            backgroundAlpha = method(type, profile.methodName("R", "setAlpha"), void.class, float.class);
+            hitIndex = method(type, profile.methodName("A", "getItemIndex"), int.class, float.class);
+            click = method(type, profile.methodName("N", "onItemClick"), void.class, float.class);
+            rectangle = method(background.getType(), "setRectanglePara", void.class, float.class, float.class);
+            clamp = method(type, profile.methodName("w", "checkLayoutParams"), void.class);
+            updateWindow = method(windowManager.getType(), profile.methodName("c", "updateViewLayout"), void.class, View.class, ViewGroup.LayoutParams.class);
+            saveX = method(type, profile.methodName("Q", "saveFloatingX"), void.class, int.class);
+            fade = method(type, profile.methodName("y", "fadeLayout"), void.class, boolean.class);
         }
-        private static String name(boolean legacy,String modern,String older){return legacy?older:modern;}
-        private static Field field(Class<?> type,String name,Class<?> expected)throws ReflectiveOperationException{
-            Field field=type.getDeclaredField(name);if(field.getType()!=expected)throw new NoSuchFieldException(name+":type");field.setAccessible(true);return field;
+
+        private static Field field(Class<?> type, String name, Class<?> expected) throws ReflectiveOperationException {
+            Field field = type.getDeclaredField(name);
+            if (field.getType() != expected || Modifier.isStatic(field.getModifiers()))
+                throw new NoSuchFieldException("Expected instance " + expected.getName() + " " + type.getName() + "." + name + ", found " + field);
+            field.setAccessible(true);
+            return field;
         }
-        private static Method method(Class<?> type,String name,Class<?> result,Class<?>...args)throws ReflectiveOperationException{
-            Method method=type.getDeclaredMethod(name,args);if(method.getReturnType()!=result)throw new NoSuchMethodException(name+":return");method.setAccessible(true);return method;
+
+        private static Method method(Class<?> type, String name, Class<?> result, Class<?>... args) throws ReflectiveOperationException {
+            Method method = type.getDeclaredMethod(name, args);
+            if (method.getReturnType() != result || Modifier.isStatic(method.getModifiers()))
+                throw new NoSuchMethodException("Expected instance method returning " + result.getName() + ", found " + method);
+            method.setAccessible(true);
+            return method;
         }
     }
     private interface Action{Object run(Chain chain)throws Throwable;}

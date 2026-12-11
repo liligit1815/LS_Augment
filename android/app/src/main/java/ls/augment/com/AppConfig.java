@@ -257,7 +257,14 @@ final class AppConfig {
     }
 
     String diagnostic(String key) {
-        return context.getSharedPreferences(DIAGNOSTICS, Context.MODE_PRIVATE).getString(key, "");
+        return diagnosticValue(context,key);
+    }
+    static String diagnosticValue(Context context,String key) {
+        if(CompetitiveKeyOptions.READY.equals(key)){
+            String current=TelemetryCapture.competitiveValue();
+            if(!current.isEmpty())return current;
+        }
+        return LiveDiagnosticValues.owns(key)?LiveDiagnosticValues.read(key):context.getSharedPreferences(DIAGNOSTICS, Context.MODE_PRIVATE).getString(key, "");
     }
 
     private Map<String, String> snapshotLocked() {

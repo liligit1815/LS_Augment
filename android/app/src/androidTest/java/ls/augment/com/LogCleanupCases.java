@@ -63,7 +63,7 @@ final class LogCleanupCases {
             Bundle telemetry=new Bundle();telemetry.putString("snapshot",snapshot.toString());telemetry.putString("events","[]");
             Bundle reply=DiagnosticStore.record(f,telemetry);
             String stored=f.getSharedPreferences("hook-processes",0).getString("pid_"+Process.myPid(),"");
-            check(reply.getBoolean("ok")&&reply.getLong("historyCutoff")==cutoff&&!stored.contains("OLD_ERROR")&&stored.contains("REGISTERED"),"old telemetry becomes live registration only");
+            check(reply.getBoolean("ok")&&reply.getLong("historyCutoff")==cutoff&&stored.isEmpty(),"old telemetry acknowledges clear without restoring the snapshot file");
             File active=LogExportCache.acquire(f.cache,"duo-log-def.txt",System.currentTimeMillis());
             try{try{LogCleanup.clear(f,c->0);throw new AssertionError("active export cleared");}catch(IOException expected){check(LogHistory.cutoff(f)==cutoff,"busy export rejects before mutation");}}
             finally{LogExportCache.release(active);}

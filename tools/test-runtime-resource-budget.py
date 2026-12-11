@@ -70,7 +70,7 @@ public final class RuntimeResourceBudgetTest {
   static class ParseResult{ConfigSnapshot snapshot;String error="invalid";ParseResult(ConfigSnapshot value){snapshot=value;}}
   static class Reader{ConfigSnapshot verified=new ConfigSnapshot();ParseResult read(String raw){return new ParseResult("valid".equals(raw)?verified:null);}}
  }
- static final class HookTelemetry{static void event(String value){}}
+ static final class HookTelemetry{static boolean detailEnabled(){return false;}static void event(String value){}}
  static final class FeatureSettings {
   // CONSTANTS
   static long cachedAt=SystemClock.now;static boolean verifiedSnapshot;

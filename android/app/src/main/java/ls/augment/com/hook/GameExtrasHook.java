@@ -142,6 +142,23 @@ final class GameExtrasHook {
 
     // Names belong to runtime OEM/module packages, not this APK's compile-time resources; preserve missing-resource fallback.
     //noinspection DiscouragedApi
+    private void installDiabloConfirmation(){
+        try {
+            Class<?> type=Class.forName(PERFORMANCE,false,loader);
+            Method route=TargetReflection.instanceMethod(type,"k0",void.class,String.class,boolean.class,boolean.class);
+            Method dialog=TargetReflection.instanceMethod(type,"n0",void.class,Runnable.class);
+            TargetReflection.instanceMethod(type,"canSetPerformanceMode",boolean.class,boolean.class);
+            if(!java.lang.reflect.Modifier.isPrivate(dialog.getModifiers()))throw new NoSuchMethodException("n0:visibility");
+            register(GameOptions.HIDE_DIABLO_DIALOG,route,chain->{
+                Context context=FeatureSettings.from(chain.getThisObject());
+                if(context!=null && Boolean.TRUE.equals(chain.getArg(1)) && Boolean.TRUE.equals(chain.getArg(2))
+                        && context.getResources().getIdentifier("game_assist_biablo_mode_dialog","layout","cn.nubia.gameassist")!=0)
+                    return chain.proceed(new Object[]{chain.getArg(0),true,false});
+                return chain.proceed();
+            });
+        }catch(ReflectiveOperationException | LinkageError missing){missing(GameOptions.HIDE_DIABLO_DIALOG,PERFORMANCE+".k0",missing);}
+    }
+
     private void assist(){
         GamePerformanceMonitorHook.install(module,loader);
         // Resolve k/l or readable aliases independently of GameSpace's four-argument route.
@@ -167,10 +184,13 @@ final class GameExtrasHook {
                 if(frame.getMethodName().contains("onLauncherFirstPackage"))return null;
             return chain.proceed();
         },String.class);
-        // F0 is the current confirmation dialog; its positive button invokes this exact
+        // On the older controller the positive button in F0 invokes this exact
         // Runnable. The capability check in C0 has already run before F0 is reached.
         hook(GameOptions.HIDE_DIABLO_DIALOG,PERFORMANCE,"F0",void.class,chain->{
-            TargetReflection.call(chain.getThisObject(),"X");
+            Method confirm;
+            try{confirm=TargetReflection.instanceMethod(chain.getThisObject().getClass(),"X",void.class);}
+            catch(NoSuchMethodException unknown){missing(GameOptions.HIDE_DIABLO_DIALOG,PERFORMANCE+".X",unknown);return chain.proceed();}
+            confirm.invoke(chain.getThisObject());
             ((Runnable)chain.getArg(0)).run();
             return null;
         },Runnable.class);
@@ -179,6 +199,7 @@ final class GameExtrasHook {
                 return chain.proceed(new Object[]{chain.getArg(0),true,false});
             return chain.proceed();
         },String.class,boolean.class,boolean.class);
+        installDiabloConfirmation();
         panel();
         hook(GameOptions.FREE_RECORD,"cn.nubia.gameassist.performance.PerformanceViewController","r0",int.class,chain->{
             Object value=chain.proceed();

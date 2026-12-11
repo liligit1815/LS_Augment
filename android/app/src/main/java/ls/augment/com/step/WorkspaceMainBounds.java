@@ -11,9 +11,25 @@ import static ls.augment.com.step.NativeWorkspaceGuard.*;
 final class WorkspaceMainBounds {
     static boolean available,refreshing;
     static WorkspaceLayout layout;
-    static Method recompute,ensure;
+    static Method recompute,ensure,nextDraw;
+    static boolean handlesSizeChange(Object task){
+        if(task==null)return false;
+        try{
+            Object activity=call(task,"topRunningActivity");
+            Object info=activity==null?null:field(activity,"info");
+            if(!(info instanceof android.content.pm.ActivityInfo))return false;
+            int required=android.content.pm.ActivityInfo.CONFIG_SCREEN_SIZE | android.content.pm.ActivityInfo.CONFIG_SCREEN_LAYOUT;
+            return (((android.content.pm.ActivityInfo)info).configChanges & required)==required;
+        }catch(RuntimeException | LinkageError unavailable){return false;}
+    }
     static final IdentityHashMap<Object,Object> touched=new IdentityHashMap<>();
     static void install(ClassLoader loader){
+        try{
+            nextDraw=LocalLandscape.exact(Class.forName("com.android.server.wm.WindowState",false,loader),
+                    "applyWithNextDraw",void.class,java.util.function.Consumer.class);
+        }catch(ReflectiveOperationException | LinkageError missing){
+            diagnostic("MAIN_DRAW","native_draw_callback_unavailable:"+missing.getClass().getSimpleName());
+        }
         try{
             Class<?> task=Class.forName("com.android.server.wm.Task",false,loader);
             Class<?> activity=Class.forName("com.android.server.wm.ActivityRecord",false,loader);

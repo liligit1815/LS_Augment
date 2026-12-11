@@ -13,6 +13,7 @@ public final class IslandLyricsSource {
             CharSequence value=metadata.getText(key);
             if(value==null||value.length()>120000)continue;
             String candidate=value.toString();
+            if(lower.equals("lyricinfo") && candidate.stripLeading().startsWith("{"))continue;
             if(candidate.contains("://")||candidate.startsWith("/"))continue;
             SongLines parsed=new SongLines(candidate);
             if(parsed.nearby(0).isEmpty())continue;

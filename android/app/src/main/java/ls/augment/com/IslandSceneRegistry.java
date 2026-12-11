@@ -9,6 +9,26 @@ import java.util.Map;
 /** One scene selection shared by the UI, native renderers and source processes. */
 public final class IslandSceneRegistry {
     public static final String SCHEMA = "ls_augment_island_scene_schema";
+    public static final String LYRIC_SOURCE = SystemUiOptions.PREFIX + "island_lyrics_source";
+    public static final String LYRIC_INFO = SystemUiOptions.PREFIX + "island_lyric_info";
+
+    public static final String LYRIC_HIGHLIGHT = SystemUiOptions.PREFIX + "island_lyric_highlight";
+    public static final String LYRIC_SCROLL = SystemUiOptions.PREFIX + "island_lyric_scroll";
+    public static final String LYRIC_SECONDARY = SystemUiOptions.PREFIX + "island_lyric_secondary";
+    public static final String COMPACT_WIDTH = SystemUiOptions.PREFIX + "island_compact_width_percent";
+    public static final String COMPACT_HEIGHT = SystemUiOptions.PREFIX + "island_compact_height_percent";
+    public static final String COMPACT_STYLE = SystemUiOptions.PREFIX + "island_compact_surface";
+    public static final String PANEL_WIDTH = SystemUiOptions.PREFIX + "island_panel_width_percent";
+    public static final String PANEL_HEIGHT = SystemUiOptions.PREFIX + "island_panel_min_height_dp";
+    public static final String PANEL_STYLE = SystemUiOptions.PREFIX + "island_panel_surface";
+    public static final List<String> APPEARANCE = List.of(COMPACT_WIDTH, COMPACT_HEIGHT, COMPACT_STYLE,
+            PANEL_WIDTH, PANEL_HEIGHT, PANEL_STYLE);
+
+    public static boolean isLyricDisplayKey(String key) {
+        return LYRIC_SOURCE.equals(key) || LYRIC_INFO.equals(key) || LYRIC_HIGHLIGHT.equals(key)
+                || LYRIC_SCROLL.equals(key) || LYRIC_SECONDARY.equals(key);
+    }
+
     public static final String VERSION = "2";
     public static final class Scene {
         public final String id, title, key, group;
@@ -81,7 +101,8 @@ public final class IslandSceneRegistry {
     public static String[] parameterKeys() {
         ArrayList<String> keys=new ArrayList<>();
         for(Scene scene:SCENES)keys.add(scene.key);
-        Collections.addAll(keys,SystemUiOptions.PREFIX+"island_face_theme",SystemUiOptions.PREFIX+"island_lyrics_source",IslandChargeConfig.LEFT,IslandChargeConfig.RIGHT,IslandChargeConfig.DURATION,IslandChargeConfig.SECONDS,SystemUiOptions.ISLAND_FIRST_EXPAND,IslandNoticeRules.KEY,IslandEnvironmentRules.KEY,IslandNoticeBlacklist.KEY,IslandDownloadConfig.CHANNELS,IslandOngoingConfig.CHANNELS,IslandCountConfig.CHANNELS,IslandToastRules.KEY,
+        keys.addAll(APPEARANCE);
+        Collections.addAll(keys,LYRIC_INFO,LYRIC_HIGHLIGHT,LYRIC_SCROLL,LYRIC_SECONDARY,SystemUiOptions.PREFIX+"island_face_theme",LYRIC_SOURCE,IslandChargeConfig.LEFT,IslandChargeConfig.RIGHT,IslandChargeConfig.DURATION,IslandChargeConfig.SECONDS,SystemUiOptions.ISLAND_FIRST_EXPAND,IslandNoticeRules.KEY,IslandEnvironmentRules.KEY,IslandNoticeBlacklist.KEY,IslandDownloadConfig.CHANNELS,IslandOngoingConfig.CHANNELS,IslandCountConfig.CHANNELS,IslandToastRules.KEY,
                 SystemUiOptions.PREFIX+"island_notice_seconds");
         return keys.toArray(new String[0]);
     }

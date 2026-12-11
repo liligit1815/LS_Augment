@@ -14,7 +14,7 @@ args = parser.parse_args()
 STUBS = {
     'ls/augment/com/LogHistory.java': 'package ls.augment.com;final class LogHistory{static final Object LOCK=new Object();static long cutoff(android.content.Context c){return 0;}static org.json.JSONObject registrationOnly(org.json.JSONObject v){return v;}}',
 
-    'android/os/Bundle.java': '''package android.os;import java.util.*;public class Bundle{final Map<String,Object> values=new HashMap<>();public void putString(String k,String v){values.put(k,v);}public String getString(String k,String d){return (String)values.getOrDefault(k,d);}public void putLong(String k,long v){values.put(k,v);}public long getLong(String k,long d){return ((Number)values.getOrDefault(k,d)).longValue();}public long getLong(String k){return getLong(k,0);}public void putBoolean(String k,boolean v){values.put(k,v);}public boolean getBoolean(String k){return Boolean.TRUE.equals(values.get(k));}public boolean getBoolean(String k,boolean d){return (Boolean)values.getOrDefault(k,d);}}''',
+    'android/os/Bundle.java': '''package android.os;import java.util.*;public class Bundle{public void putInt(String k,int v){putLong(k,v);}public int getInt(String k,int d){return (int)getLong(k,d);}final Map<String,Object> values=new HashMap<>();public void putString(String k,String v){values.put(k,v);}public String getString(String k,String d){return (String)values.getOrDefault(k,d);}public void putLong(String k,long v){values.put(k,v);}public long getLong(String k,long d){return ((Number)values.getOrDefault(k,d)).longValue();}public long getLong(String k){return getLong(k,0);}public void putBoolean(String k,boolean v){values.put(k,v);}public boolean getBoolean(String k){return Boolean.TRUE.equals(values.get(k));}public boolean getBoolean(String k,boolean d){return (Boolean)values.getOrDefault(k,d);}}''',
     'android/os/SystemClock.java': '''package android.os;public class SystemClock{public static long now=100000;public static long elapsedRealtime(){return now;}}''',
     'android/os/Binder.java': '''package android.os;public class Binder{public static int pid=321,uid=1000;public static int getCallingPid(){return pid;}public static int getCallingUid(){return uid;}}''',
     'android/content/SharedPreferences.java': '''package android.content;import java.util.*;public class SharedPreferences{final Map<String,Object> data=new HashMap<>();public Map<String,?> getAll(){return data;}public long getLong(String k,long d){return ((Number)data.getOrDefault(k,d)).longValue();}public Editor edit(){return new Editor();}public final class Editor{public Editor putString(String k,String v){data.put(k,v);return this;}public Editor putLong(String k,long v){data.put(k,v);return this;}public Editor remove(String k){data.remove(k);return this;}public void apply(){}}}''',
@@ -51,13 +51,16 @@ public final class TestDiagnosticBatchRetry {
   Binder.pid=322;yes(DiagnosticStore.record(context,request("session-a:1",10,"first","second")).getBoolean("ok")&&BoundedLog.lines.size()==7,"different authenticated PID is independent");Binder.pid=321;
   yes(DiagnosticStore.record(context,request("session-a:1",11,"first","second")).getBoolean("ok")&&BoundedLog.lines.size()==9,"new process start is independent even if PID and token recur");
   yes(DiagnosticStore.record(context,request("session-b:1",10,"first","second")).getBoolean("ok")&&BoundedLog.lines.size()==11,"new sender session is independent");
+  TelemetryCapture.Window window=TelemetryCapture.begin();
   Bundle enabledProcess=request("grid-old:1",10);enabledProcess.putString("snapshot",new JSONObject(enabledProcess.getString("snapshot",""))
-    .put("launcherGridRuntimeEvidence","CURRENT_PROCESS_CACHE").put("launcherGridRuntime",new JSONObject().put("pid",321).put("enabled",true).put("effectiveRows",7).put("effectiveColumns",4)).toString());
+    .put("hooks",new JSONArray()).put("launcherGridRuntimeEvidence","CURRENT_PROCESS_CACHE").put("launcherGridRuntime",new JSONObject().put("pid",321).put("enabled",true).put("effectiveRows",7).put("effectiveColumns",4)).toString());
   yes(DiagnosticStore.record(context,enabledProcess).getBoolean("ok"),"enabled grid result is accepted into its original process snapshot");Binder.pid=322;
   Bundle disabledProcess=request("grid-new:1",20);disabledProcess.putString("snapshot",new JSONObject(disabledProcess.getString("snapshot",""))
-    .put("launcherGridRuntimeEvidence","CURRENT_PROCESS_CACHE").put("launcherGridRuntime",new JSONObject().put("pid",322).put("enabled",false).put("effectiveRows",6).put("effectiveColumns",5)).toString());
+    .put("hooks",new JSONArray()).put("launcherGridRuntimeEvidence","CURRENT_PROCESS_CACHE").put("launcherGridRuntime",new JSONObject().put("pid",322).put("enabled",false).put("effectiveRows",6).put("effectiveColumns",5)).toString());
   yes(DiagnosticStore.record(context,disabledProcess).getBoolean("ok"),"later disabled launcher snapshot is independently accepted");
-  Map<String,?> processRecords=context.getSharedPreferences("hook-processes",0).getAll();
+  yes(context.getSharedPreferences("hook-processes",0).getAll().isEmpty(),"legacy telemetry performs zero snapshot preference writes");
+  SystemClock.now+=8001;
+  Map<String,?> processRecords=TelemetryCapture.finish(window);
   yes(new JSONObject(processRecords.get("pid_321").toString()).getJSONObject("launcherGridRuntime").getBoolean("enabled")
     &&!new JSONObject(processRecords.get("pid_322").toString()).getJSONObject("launcherGridRuntime").getBoolean("enabled"),"next launcher process cannot overwrite the previous process's enabled result and actual geometry");Binder.pid=321;
   int before=BoundedLog.lines.size();Bundle partial=request("partial:1",10,"partial-first","partial-second","partial-third");context.failFilesAt=context.filesCalls+2;
@@ -117,6 +120,32 @@ public final class TestDiagnosticBatchRetry {
   SystemClock.now+=600001;yes(DiagnosticStore.record(context,request("fresh:1",10,"fresh")).getBoolean("ok")&&ledger().size()==1,"inactive ledger entries expire after ten minutes");
   // Expiry and provider death intentionally permit re-delivery: there is no durability claim.
   before=BoundedLog.lines.size();yes(DiagnosticStore.record(context,original).getBoolean("ok")&&BoundedLog.lines.size()==before+2,"expired identity can be accepted again within the documented bounded suppression model");
+  TelemetryCapture.clear();
+  JSONObject sys=new JSONObject().put("process","system").put("pid",321).put("sourceUid",1000)
+    .put("package","system").put("moduleVersion","test-1").put("receivedAt",100);
+  TelemetryCapture.record(sys,"module-session",0);
+  Bundle capability=new Bundle();capability.putInt("competitiveRoutes",2);capability.putInt("competitiveBuild",44);
+  TelemetryCapture.competitiveObservation(1001,321,"module-session",capability);
+  TelemetryCapture.competitiveObservation(1000,322,"module-session",capability);
+  TelemetryCapture.competitiveObservation(1000,321,"previous-session",capability);
+  yes(TelemetryCapture.competitiveReceipt()==null,"wrong UID/PID/session cannot renew competitive readiness");
+  TelemetryCapture.competitiveObservation(1000,321,"module-session",capability);
+  yes(TelemetryCapture.competitiveValue().startsWith("44;routes=2;pid=321;at="),"current route capability served from a live system call");
+  TelemetryCapture.record(sys,"replacement-session",0);
+  yes(TelemetryCapture.competitiveValue().isEmpty(),"PID reuse cannot inherit old routes");
+  TelemetryCapture.Window bounded=TelemetryCapture.begin();
+  JSONObject host=new JSONObject().put("pid",1).put("process","fixture").put("hooks",new JSONArray());
+  TelemetryCapture.record(host,"new-host",bounded.token+1);
+  yes(bounded.snapshots.isEmpty(),"discard mismatched export token");
+  String detail="x".repeat(220000);
+  for(int i=0;i<80;i++)TelemetryCapture.record(host.put("pid",i+1).put("sample",detail),"new-host",bounded.token);
+  yes(bounded.chars<=2*1024*1024&&bounded.snapshots.size()==9,"bound cumulative snapshot characters during export");
+  TelemetryCapture.clear();
+  yes(TelemetryCapture.finish(bounded).isEmpty(),"clearing history invalidates outstanding collection");
+  bounded=TelemetryCapture.begin();host.remove("sample");
+  for(int i=0;i<100;i++)TelemetryCapture.record(host.put("pid",i+1),"new-host",bounded.token);
+  yes(bounded.snapshots.size()==64,"small snapshots cannot exceed process limit");
+  SystemClock.now+=8001;TelemetryCapture.finish(bounded);
   System.out.println("PASS actual DiagnosticStore retry ledger: "+checks+" checks (caller identity, reply loss, partial writes, rejection, bounds)");
  }
 }
@@ -131,6 +160,6 @@ with tempfile.TemporaryDirectory(prefix='duo-diagnostic-batch-') as folder:
         path.write_text(text, encoding='utf-8')
         sources.append(path)
     main = ROOT / 'android/app/src/main/java/ls/augment/com'
-    sources += [main / 'DiagnosticStore.java', main / 'ShoulderSwitchLogPolicy.java', main / 'AtomicWorkbenchLogPolicy.java']
+    sources += [main / 'DiagnosticStore.java', main / 'TelemetryCapture.java', main / 'ShoulderSwitchLogPolicy.java', main / 'AtomicWorkbenchLogPolicy.java']
     subprocess.run([str(args.java_home/'bin/javac.exe'), '-encoding', 'UTF-8', '--release', '17', '-cp', str(args.json_jar), '-d', str(work), *map(str, sources)], check=True)
     subprocess.run([str(args.java_home/'bin/java.exe'), '-cp', str(work)+os.pathsep+str(args.json_jar), 'ls.augment.com.TestDiagnosticBatchRetry'], check=True, timeout=30)

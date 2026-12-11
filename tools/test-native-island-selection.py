@@ -45,7 +45,7 @@ files = {
     'ls/augment/com/SystemUiOptions.java':'package ls.augment.com;public class SystemUiOptions{public static String ISLAND="duo";}',
     'ls/augment/com/DuoIslandPolicy.java':'package ls.augment.com;public class DuoIslandPolicy{public static String CAPABILITY="host";}',
     'ls/augment/com/BuildConfig.java':'package ls.augment.com;public class BuildConfig{public static int VERSION_CODE=1;}',
-    'ls/augment/com/hook/NativeIslandSettingsHook.java':'package ls.augment.com.hook;class NativeIslandSettingsHook{static void synchronize(Object c,boolean on){android.provider.Settings.System.function=on?1:0;android.provider.Settings.System.enabled=on?1:0;}}',
+    'ls/augment/com/hook/NativeIslandSettingsHook.java':'package ls.augment.com.hook;class NativeIslandSettingsHook{static boolean nativeEnabled(Object c,boolean fallback){return fallback;}static void synchronize(Object c,boolean on){if(on){android.provider.Settings.System.function=1;android.provider.Settings.System.enabled=1;}}}',
     'ls/augment/com/hook/IslandLiveScenes.java':'package ls.augment.com.hook;class IslandLiveScenes{IslandLiveScenes(Object...a){}void start(){}void close(){}}',
     'ls/augment/com/hook/IslandNativeSurface.java':'package ls.augment.com.hook;class IslandNativeSurface{IslandNativeSurface(Object...a){}void start(){}void refresh(){}void close(){}}',
     'ls/augment/com/hook/DuoNotificationCards.java':'package ls.augment.com.hook;class DuoNotificationCards{Runnable panelChanged;DuoNotificationCards(Object...args){}void close(){}}',

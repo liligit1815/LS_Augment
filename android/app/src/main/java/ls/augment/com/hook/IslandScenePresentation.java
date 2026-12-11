@@ -35,6 +35,8 @@ final class IslandScenePresentation {
     void style(View compact,View panel){
         if(compact==null)return;
         int signature=compact.getResources().getConfiguration().hashCode();
+        signature=31*signature+(FeatureSettings.enabled(compact.getContext(),ls.augment.com.IslandSceneRegistry.COMPACT_STYLE)?1:0);
+        signature=31*signature+(FeatureSettings.enabled(compact.getContext(),ls.augment.com.IslandSceneRegistry.PANEL_STYLE)?1:0);
         boolean configurationChanged=applied.getOrDefault(compact,0)!=signature;applied.put(compact,signature);
         save(compact);if(configurationChanged)compact.setBackground(Native12IslandStyle.background(compact.getContext(),false));
         roles(compact,false);

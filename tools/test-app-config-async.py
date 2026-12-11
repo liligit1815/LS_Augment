@@ -30,7 +30,7 @@ constants = sorted(set(re.findall(r'ConfigSchema\.([A-Z][A-Z0-9_]+)', app)))
 sources['ls/augment/com/ConfigSchema.java'] = 'package ls.augment.com;import java.util.*;final class ConfigSchema {' + ''.join(
     f'static final String {name}="{name}";' for name in constants) + '''
 static Map<String,String> defaults(){Map<String,String> values=new LinkedHashMap<>();''' + ''.join(
-    f'values.put({name},"");' for name in constants) + '''values.put(LauncherOptions.CLEANUP_ICON,"");values.put(LauncherOptions.CLEANUP_ICON_STYLE,"0");values.put("flag","0");values.put("ls_augment_rm_signal_dual","0");values.put("ls_augment_rm_hide_mobile_type","0");return values;}
+    f'values.put({name},"");' for name in constants) + '''values.put(IslandSceneRegistry.SCHEMA,IslandSceneRegistry.VERSION);values.put(LauncherOptions.CLEANUP_ICON,"");values.put(LauncherOptions.CLEANUP_ICON_STYLE,"0");values.put("flag","0");values.put("ls_augment_rm_signal_dual","0");values.put("ls_augment_rm_hide_mobile_type","0");return values;}
 static String normalize(String key,String value){return defaults().containsKey(key)?value:null;}
 static boolean truthy(String value){return "1".equals(value)||"true".equals(value);}}
 '''
@@ -38,8 +38,12 @@ sources.update({
     'ls/augment/com/LauncherOptions.java': 'package ls.augment.com;final class LauncherOptions {static final String CLEANUP_ICON="cleanup_icon",CLEANUP_ICON_STYLE="cleanup_icon_style";}',
     'ls/augment/com/NativeIslandMode.java': 'package ls.augment.com;final class NativeIslandMode {static final String MODERN="modern";static String detect(android.content.Context c){return "legacy";}}',
     # OEM competitive-key recovery is outside this transport test. Never invoke Root here.
+    'ls/augment/com/LiveDiagnosticValues.java': 'package ls.augment.com;class LiveDiagnosticValues{static boolean owns(String key){return false;}static String read(String key){return "";}}',
+    'ls/augment/com/TelemetryCapture.java': 'package ls.augment.com;class TelemetryCapture{static String competitiveValue(){return "";}}',
+    'ls/augment/com/NativeIslandSceneOptions.java': 'package ls.augment.com;class NativeIslandSceneOptions{static final String ENABLED="scene_supplement";}',
+    'ls/augment/com/IslandSceneRegistry.java': 'package ls.augment.com;class IslandSceneRegistry{static final String SCHEMA="scene_schema",VERSION="2";static boolean retiredSetting(String key){return false;}static java.util.Map<String,String> migrate(java.util.Map<String,String> previous,boolean full){return java.util.Map.of(SCHEMA,VERSION);}}',
     'ls/augment/com/CompetitiveKeyOptions.java': '''package ls.augment.com;final class CompetitiveKeyOptions {
-static final String ENABLED="competitive_enabled",NATIVE_SETTING="redmagic_competitive_key_function"; }''',
+static final String READY="ls_augment_competitive_key_ready",ENABLED="competitive_enabled",NATIVE_SETTING="redmagic_competitive_key_function"; }''',
     'ls/augment/com/ModuleSystemSettings.java': '''package ls.augment.com;final class ModuleSystemSettings {
 static final class WriteResult {final boolean success=true;final String message="";}
 static final class RestoreResult {final boolean success=true;final String message="";}

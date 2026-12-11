@@ -9,6 +9,7 @@ import java.util.Map;
 final class DurablePreferences {
     private final SharedPreferences storage;
     private volatile Map<String, ?> confirmed;
+    private boolean needsConfirmation;
 
     DurablePreferences(SharedPreferences storage) {
         this.storage = storage;
@@ -41,6 +42,9 @@ final class DurablePreferences {
         Editor remove(String key) { next.remove(key); return this; }
 
         /** Callers serialize edits around their complete read/modify/write transaction. */
+        boolean commitIfChanged() {
+            return !needsConfirmation && next.equals(confirmed) || commit();
+        }
         boolean commit() {
             // Replace all keys so a prior failed commit's optimistic values cannot leak into a retry.
             SharedPreferences.Editor write = storage.edit().clear();
@@ -53,7 +57,9 @@ final class DurablePreferences {
                 else if (value instanceof Float) write.putFloat(key, (Float) value);
                 else return false;
             }
+            needsConfirmation = true;
             if (!write.commit()) return false;
+            needsConfirmation = false;
             confirmed = Collections.unmodifiableMap(new LinkedHashMap<>(next));
             return true;
         }

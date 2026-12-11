@@ -12,6 +12,7 @@ final class ModuleResetStorage {
     static void clear(Context app,android.os.Bundle workbench) throws IOException {
         AtomicWorkbenchReset.requireClearSafe(app,workbench);
         AtomicWorkbenchExtractionPresentation.clear();
+        synchronized(LogHistory.LOCK){TelemetryCapture.clear();LiveDiagnosticValues.clear();}
         LegacyRootStorageMigration.requireResetSafe(app);
         AtomicWorkbenchTransferStore.clearForReset(app);
         if (!RuntimeStateStore.clearForReset(app) || !CrashFuseStore.clearForReset(app))

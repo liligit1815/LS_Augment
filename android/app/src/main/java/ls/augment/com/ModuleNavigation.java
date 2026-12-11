@@ -95,6 +95,7 @@ final class ModuleNavigation {
             case "status_layout":destination=StatusBarSettingsActivity.class;break;
             case "status_assets":destination=StatusBarAssetsActivity.class;break;
             case "extra_dim":destination=ExtraDimSettingsActivity.class;break;
+            case "feedback_bug":case "feedback_idea":destination=FeedbackActivity.class;break;
             case "support":destination=SupportActivity.class;break;
             case "contributors":destination=ContributorsActivity.class;break;
             case "licenses":destination=ModuleLicensesActivity.class;break;

@@ -353,7 +353,7 @@ final class FeatureSettings {
         }
         // Detailed evidence has an independent bounded queue, including a value
         // that could not enter the latest-value queue.
-        HookTelemetry.event(key + "=" + text);
+        if(HookTelemetry.detailEnabled())HookTelemetry.event(key + "=" + text);
         if (!admitted) return;
         if (homeReadiness) scheduleHomeReadinessWrite();
         scheduleWrites(writeDelay);
@@ -633,6 +633,26 @@ final class FeatureSettings {
         CONFIG_WORKER.execute(FeatureSettings::refreshOnWorker);
     }
 
+    private static long observationEpoch,lastLiftToken,lastGestureToken,lastLegacyObservation;
+    private static void refreshRequestedEvidence(Bundle runtime) {
+        long epoch=runtime.getLong("telemetryEpoch",0);
+        if(epoch!=observationEpoch){lastLiftToken=lastGestureToken=0;observationEpoch=epoch;}
+        boolean system="system_server".equals(diagnosticProcessName);
+        boolean ui="com.android.systemui".equals(diagnosticProcessName);
+        if(!system&&!ui)return;
+        if(epoch==0){
+            // Mixed-version upgrade: an older provider has no way to request fresh evidence.
+            long now=SystemClock.elapsedRealtime();
+            if(lastLegacyObservation!=0&&now-lastLegacyObservation<(system?15000:30000))return;
+            lastLegacyObservation=now;
+            if(system){AtomicWorkbenchGestureHook.requestObservation();CompetitiveKeyHook.publishLegacyReadiness();}
+            else LiftArcRuntime.requestObservation();
+            return;
+        }
+        long lift=runtime.getLong("liftObservation",0),gesture=runtime.getLong("gestureObservation",0);
+        if(ui&&lift!=0&&lift!=lastLiftToken){lastLiftToken=lift;LiftArcRuntime.requestObservation();}
+        if(system&&gesture!=0&&gesture!=lastGestureToken){lastGestureToken=gesture;AtomicWorkbenchGestureHook.requestObservation();}
+    }
     private static void refreshOnWorker() {
         long generation = invalidations.get();
         Context context = applicationContext;
@@ -648,8 +668,11 @@ final class FeatureSettings {
             // following a valid configuration that was just published.
             installObserversOnWorker(context);
             try {
-                Bundle runtime = ConfigReadRetry.read(() -> context.getContentResolver().call(PROVIDER, "runtime_snapshot", null, null));
+                Bundle runtime = ConfigReadRetry.read(() -> context.getContentResolver().call(PROVIDER, "runtime_snapshot", HookTelemetry.systemReceiptSession(),
+                        "system_server".equals(diagnosticProcessName)?CompetitiveKeyHook.readiness():null));
                 if (runtime != null && runtime.getBoolean("ok", false)) {
+                    HookTelemetry.runtimeRequest(runtime);
+                    refreshRequestedEvidence(runtime);
                     String hidden = runtime.getString(RemoteConfig.HIDDEN, "");
                     hiddenCandidates = hidden != null && hidden.length() <= 131072 ? hidden : "";
                     runtimeAuthoritative = true;
@@ -715,10 +738,33 @@ final class FeatureSettings {
         }
     }
 
+    interface IslandLyricListener extends Runnable {}
+    interface IslandAppearanceListener extends Runnable {}
+
+    static void watchIslandLyrics(IslandLyricListener listener) {
+        // The island already owns the configuration observer. Bindings need only local delivery.
+        LISTENERS.addIfAbsent(listener);
+    }
+
+    private static boolean onlyIslandKeysChanged(ConfigSnapshot previous, ConfigSnapshot next, boolean appearance) {
+        if (!previous.values().keySet().equals(next.values().keySet())) return false;
+        boolean lyricChange = false;
+        for (Map.Entry<String,String> entry : next.values().entrySet()) {
+            String key = entry.getKey();
+            if (Objects.equals(previous.get(key), entry.getValue())) continue;
+            if (!(appearance ? ls.augment.com.IslandSceneRegistry.APPEARANCE.contains(key)
+                    : ls.augment.com.IslandSceneRegistry.isLyricDisplayKey(key))) return false;
+            lyricChange = true;
+        }
+        return lyricChange;
+    }
+
     private static void publishSnapshot(ConfigSnapshot next, boolean authoritative) {
         if (next == null) return;
         boolean changed;
         boolean hiddenChanged;
+        boolean lyricsOnly;
+        boolean appearanceOnly;
         synchronized (PUBLICATION_LOCK) {
             ConfigSnapshot current = cachedSnapshot;
             if (authoritative) {
@@ -739,6 +785,8 @@ final class FeatureSettings {
             if (!authoritative && verifiedSnapshot && (next.revision < current.revision
                     || (next.revision == current.revision && next.updatedAt < current.updatedAt))) return;
             changed = !next.checksum.equals(current.checksum);
+            lyricsOnly = verifiedSnapshot && changed && onlyIslandKeysChanged(current, next,false);
+            appearanceOnly = verifiedSnapshot && changed && !lyricsOnly && onlyIslandKeysChanged(current, next,true);
             hiddenChanged = !Objects.equals(next.get(HIDE_MASTER), current.get(HIDE_MASTER));
             if (hiddenChanged)
                 hiddenSnapshot = HiddenSnapshot.EMPTY;
@@ -748,7 +796,10 @@ final class FeatureSettings {
             VERIFIED_PUBLICATION_READY.countDown();
         }
         // Publication is complete before listeners run. The publication monitor is released.
-        if (changed) for (Runnable listener : LISTENERS) dispatch(listener);
+        if (changed) for (Runnable listener : LISTENERS) {
+            if (appearanceOnly ? listener instanceof IslandAppearanceListener :
+                    !(listener instanceof IslandAppearanceListener) && (!lyricsOnly || listener instanceof IslandLyricListener)) dispatch(listener);
+        }
         if (hiddenChanged) dispatchHiddenTargetsChanged();
     }
 

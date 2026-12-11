@@ -68,7 +68,7 @@ public class DiagnosticWriteSchedulerTest {
   Context getContentResolver(){return this;}
   Object call(Object provider,String method,Object arg,Object extras){routes++;return null;}
  }
- static class HookTelemetry{static void event(String text){}}
+ static class HookTelemetry{static boolean detailEnabled(){return false;}static void event(String text){}}
  static class FeatureSettings{
   // CONSTANTS
   static final Object PROVIDER=new Object(),DIAGNOSTIC_QUEUE_LOCK=new Object(),WRITE_SCHEDULE_LOCK=new Object();

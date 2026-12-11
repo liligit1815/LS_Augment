@@ -213,7 +213,15 @@ final class WorkspaceSideToolbar implements AutoCloseable {
         StepGlyph glyph=icon(name,text);
         ToolbarItem entry=new ToolbarItem(glyph,toolCaption(name,text),text);
         Cell cell=new Cell(entry,text,name,null,glyph);cells.add(cell);
-        entry.setOnClickListener(v->{refreshStates();if(progress>.99f && entry.isEnabled()){
+        entry.setOnClickListener(v->{
+            if("workspaceExit".equals(name)){
+                if(progress>.99f && canExit()){
+                    StepRuntime.diagnostic("EXIT_BUTTON","manual;ready="+owner.host.ready+";busy="+owner.host.fence.busy());
+                    action.run();
+                }
+                return;
+            }
+            refreshStates();if(progress>.99f && entry.isEnabled()){
             boolean moving="swapTop".equals(name)||"moveUp".equals(name)||"moveDown".equals(name);
             if(moving && owner.host.toolbarAutoCollapse){
                 // Close while the task lease/capture is prepared, rather than adding
@@ -385,14 +393,18 @@ final class WorkspaceSideToolbar implements AutoCloseable {
             add(rightHandle,params(edgeWidth,edgeHeight,width-edgeWidth,edgeY,RIGHT));attached=true;
         }catch(RuntimeException e){remove(root);remove(leftHandle);remove(rightHandle);throw e;}
     }
-    boolean usable(){return !closed && !owner.closed && owner.host.ready && !owner.host.closing && chromeAlpha>.99f
-            && owner.host.retained==null && !owner.host.fence.busy() && owner.host.dragSlot<0 && !owner.launching
-            && owner.currentUser() && StepRuntime.interactive(context) && owner.picker==null && owner.recent==null
+    private boolean canExit(){
+        return !closed && !owner.closed && !owner.host.closed && !owner.host.closing
+                && owner.currentUser() && StepRuntime.interactive(context);
+    }
+    private boolean canOpen(){return canExit() && chromeAlpha>.99f && owner.picker==null && owner.recent==null
             && owner.tools.toolMenu==null && owner.tools.clipboard==null && (owner.counts==null || !owner.counts.dialog.isShowing());}
+    boolean usable(){return canOpen() && owner.host.ready && owner.host.retained==null && !owner.host.fence.busy()
+            && owner.host.dragSlot<0 && !owner.launching;}
     boolean handleContains(float x,float y){return x>=0 && x<width && y>=edgeY && y<edgeY+edgeHeight && (x<edgeWidth || x>=width-edgeWidth);}
     boolean ownsGesture(float x,float y){return panelAttached || edgeTracking || handleContains(x,y);}
     int edgeStart(float x,float y){
-        if(!usable() || panelAttached || y<0 || y>=height || x<0 || x>=width)return -1;
+        if(!canOpen() || panelAttached || y<0 || y>=height || x<0 || x>=width)return -1;
         return x<owner.dp(24)?0:x>=width-owner.dp(24)?1:-1;
     }
     void setChromeAlpha(float value){
@@ -415,7 +427,7 @@ final class WorkspaceSideToolbar implements AutoCloseable {
         refreshStates();
     }
     void setOpen(boolean open){
-        if(closed || open && !usable())return;
+        if(closed || open && !canOpen())return;
         if(open)afterClose=null;
         if(opened==open && (animator!=null || open && panelAttached && progress==1))return;
         opened=open;stopMotion();
@@ -577,6 +589,7 @@ final class WorkspaceSideToolbar implements AutoCloseable {
             else if("moveUp".equals(cell.name)){enabled&=owner.host.upperEnabled && owner.host.upperAppId<0;note=!owner.host.upperEnabled?"顶部工作区已关闭":enabled?"收纳当前主应用":"顶部已有应用";}
             else if("swapTop".equals(cell.name)){enabled&=owner.host.canSwapMainTop();note=enabled?"交换主区与顶部原任务":"请先在主区和顶区打开可交换的应用";}
             else if("mainLeft".equals(cell.name)||"mainRight".equals(cell.name)){note="主区当前在"+(owner.host.leftSide?"右侧":"左侧");}
+            if("workspaceExit".equals(cell.name))enabled=canExit();
             if(!enabled)note=!ready?"工作区当前不可操作":cell.available?note.equals("可用")?"当前不可用":note:"应用当前不可用";
             cell.show(enabled,active,note,mark);
         }
@@ -607,12 +620,12 @@ final class WorkspaceSideToolbar implements AutoCloseable {
     final class EdgeHandle extends View {
         final boolean right;final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);float downX,downY;boolean rejected,triggered;
         EdgeHandle(boolean right){super(context);this.right=right;setContentDescription(right?"从右侧呼出工作栏":"从左侧呼出工作栏");setFocusable(true);
-            setOnClickListener(v->{if(usable())setOpen(true);});}
+            setOnClickListener(v->{if(canOpen())setOpen(true);});}
         @Override protected void onSizeChanged(int w,int h,int ow,int oh){setSystemGestureExclusionRects(Collections.singletonList(new Rect(0,0,w,h)));}
         @Override protected void onDraw(Canvas c){paint.setColor(0xcce4bd62);float x=right?getWidth()-owner.dp(3):owner.dp(3);c.drawRoundRect(x-owner.dp(1),owner.dp(10),x+owner.dp(1),getHeight()-owner.dp(10),owner.dp(2),owner.dp(2),paint);}
         @Override public boolean onTouchEvent(MotionEvent e){
             int action=e.getActionMasked();
-            if(action==MotionEvent.ACTION_DOWN){if(!usable())return false;edgeTracking=true;downX=e.getRawX();downY=e.getRawY();rejected=triggered=false;return true;}
+            if(action==MotionEvent.ACTION_DOWN){if(!canOpen())return false;edgeTracking=true;downX=e.getRawX();downY=e.getRawY();rejected=triggered=false;return true;}
             if(!edgeTracking)return false;
             float dx=e.getRawX()-downX,dy=e.getRawY()-downY;
             if(e.getPointerCount()>1 || Math.abs(dy)>slop && Math.abs(dy)>Math.abs(dx))rejected=true;

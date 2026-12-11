@@ -1,5 +1,6 @@
 package ls.augment.com.hook;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.ContentValues;
@@ -20,6 +21,7 @@ import ls.augment.com.NativeIslandSceneOptions;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
+import android.telecom.TelecomManager;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -48,6 +50,12 @@ final class NativeIslandScenes {
     private final ClassLoader loader;
     private final Object manager, permanent, record, torch, countdown, media;
     private final View root;
+    private OrdinaryIslandAppearance appearance;
+    static Object ordinaryDimension(int id,Object natural){
+        NativeIslandScenes host=selected;
+        if(host==null || host.closed || host.appearance==null || !(natural instanceof Integer))return SystemUiAdapter.PASS;
+        return host.appearance.dimension(id,(Integer)natural);
+    }
     private final Runnable capsuleRefresh = this::refreshCapsules;
     private final Runnable torchRefresh = this::syncTorch;
     private final Runnable changed = this::stateChanged;
@@ -116,6 +124,7 @@ final class NativeIslandScenes {
         recorderEndpointReady=NativeIslandRecorderBridge.install(module,loader);
         recorderEndpointReady=NativeIslandRecorderRendering.install(module,loader) && recorderEndpointReady;
         installRecorderText(module,loader);
+        installCallText(module,loader);
         int count = installPanelClicks(module, loader);
         return count + installScenes(module, loader);
     }
@@ -155,21 +164,50 @@ final class NativeIslandScenes {
                     count++;
                 }
                 module.registerFeatureHook(module.prepareFeatureHook(click, "rm.ui.native_scene.click_panel", false).intercept(chain -> {
-                    if(sourceClick.get())return chain.proceed();
                     NativeIslandScenes owner = selected;
                     if (owner != null && chain.getThisObject() == owner.permanent && owner.usable()) {
+                        boolean ordinary=NativeIslandPanelCompat.ordinary(owner.permanent);
+                        if(ordinary && NativeIslandSceneContract.field(owner.permanent.getClass(),"mDynamicPermanentContainer",ViewGroup.class)!=null
+                                && !(field(owner.permanent,"mDynamicPermanentContainer") instanceof ViewGroup)){
+                            owner.report("panel_click_deferred:container_detached");return null;
+                        }
                         Object island = call(owner.permanent, "getPermanentIsland");
+                        boolean missingBackground=ordinary
+                                && NativeIslandSceneContract.field(owner.permanent.getClass(),"mDynamicPanelBg",View.class)!=null
+                                && field(owner.permanent,"mDynamicPanelBg")==null;
+                        if(sourceClick.get()&&!missingBackground)return chain.proceed();
                         Object state = field(island, "mCurState");
-                        if (owner.completedPanel(island) != null
-                                && !Boolean.TRUE.equals(field(owner.permanent, "mOnKeyguard"))
-                                && state instanceof Integer && owner.visibleState != null
-                                && Boolean.TRUE.equals(owner.visibleState.invoke(null, state))) {
-                            if (Boolean.TRUE.equals(throttle.invoke(owner.permanent))) return null;
+                        boolean visible=state instanceof Integer && owner.visibleState!=null
+                                && Boolean.TRUE.equals(owner.visibleState.invoke(null,state));
+                        boolean unlocked=!Boolean.TRUE.equals(field(owner.permanent,"mOnKeyguard"));
+                        if (missingBackground && (!visible || !unlocked || Boolean.TRUE.equals(field(owner.permanent,"mDynamicPanelClosing"))
+                                || Boolean.TRUE.equals(field(owner.permanent,"mAnimProcessing"))))return null;
+                        if(missingBackground && !sourceClick.get() && DuoNotificationCards.expandOrdinarySelection(owner.permanent))return null;
+                        boolean openPanel=!sourceClick.get() && visible && unlocked && owner.completedPanel(island)!=null;
+                        // forceNotClick updates the vendor's last-click time. Consume it once per handled tap.
+                        if((openPanel || missingBackground) && Boolean.TRUE.equals(throttle.invoke(owner.permanent)))return null;
+                        if (openPanel) {
                             // Protect the direct route too: an OEM compiled call may bypass the show hook.
                             if (owner.preparePanelExpansion(owner.permanent)) {
                                 show.invoke(owner.permanent);
                                 return null;
                             }
+                        }
+                        if(missingBackground){
+                            try{
+                                boolean callIsland = island != null && island == field(owner.permanent, "mCallIsland");
+                                if (callIsland && owner.tryOpenCallScreen()) return null;
+                                if (island != null && (callIsland || NativeIslandSceneOptions.id(island.getClass()) != null)) {
+                                    Object source=call(island,"createIntent");
+                                    if(source instanceof Intent){owner.context.startActivity((Intent)source);return null;}
+                                    if(island==field(owner.permanent,"mFlashlightIsland") && owner.preparePanelExpansion(owner.permanent)
+                                            && IslandPanelGuard.owns(owner.permanent,island)){show.invoke(owner.permanent);return null;}
+                                }
+                                owner.report("panel_click_deferred:ordinary_background_missing");
+                            }catch(ReflectiveOperationException | RuntimeException unavailable){
+                                owner.report("panel_source_unavailable:"+reason(unavailable));
+                            }
+                            return null;
                         }
                         // Some stock scenes (for example flashlight) open in their own click handler.
                         if (owner.completedPanel(island) == null) owner.preparePanelExpansion(owner.permanent);
@@ -182,6 +220,25 @@ final class NativeIslandScenes {
         return count;
     }
     private static final ThreadLocal<Boolean> sourceClick=ThreadLocal.withInitial(()->false);
+
+    // Lint reads the module APK's manifest. These calls run under the SystemUI host UID checked below.
+    @android.annotation.SuppressLint("MissingPermission")
+    private boolean tryOpenCallScreen() {
+        try {
+            if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+                report("call_screen_unavailable:read_phone_state_denied");
+                return false;
+            }
+            TelecomManager telecom = context.getSystemService(TelecomManager.class);
+            if (telecom == null || !telecom.isInCall()) return false;
+            telecom.showInCallScreen(false);
+            return true;
+        } catch (SecurityException denied) {
+            // Telecom can still reject the host after the permission check. Let the card supply its own intent.
+            report("call_screen_unavailable:telecom_permission_denied");
+            return false;
+        }
+    }
 
     private boolean preparePanelExpansion(Object object) throws ReflectiveOperationException {
         if (object != permanent || !usable()) return true;
@@ -238,6 +295,7 @@ final class NativeIslandScenes {
                 "setControlPanelExpanded", "setQsPanelExpanded"}) {
             count += hookNamed(module, loader, "native_scene", OEM + "PermanentIslandManager", name, -1,
                     null, (object, arguments, result) -> {
+                        if (name.equals("onPermanentIslandPanelCloseAnimationEnd")) IslandAppearanceHost.panelClosed(object);
                         NativeIslandScenes owner = selected;
                         if (owner != null && object == owner.permanent) {
                             if (name.equals("addPermanentIslandInner") && arguments.length > 0 && arguments[0] == owner.torch)
@@ -358,6 +416,30 @@ final class NativeIslandScenes {
         return false;
     }
 
+    private static final java.util.regex.Pattern CALL_TIMER=java.util.regex.Pattern.compile(
+            "^([0-9]+:[0-5][0-9](?::[0-5][0-9])?)\\s+callState:\\s*[0-9]+\\s*$");
+
+    static String callTimer(String text){
+        if(text==null)return null;
+        java.util.regex.Matcher match=CALL_TIMER.matcher(text);
+        return match.matches()?match.group(1):text;
+    }
+    private static void installCallText(AugmentModule module,ClassLoader loader){
+        try{
+            Class<?> type=Class.forName(OEM+"islands.CallIsland",false,loader);
+            Method count=NativeIslandSceneContract.method(type,"getTimeCount",String.class);
+            if(count==null || Modifier.isStatic(count.getModifiers())
+                    || NativeIslandSceneContract.field(type,"mDisplayText",android.widget.TextView.class)==null)
+                throw new NoSuchMethodException("call_time_display");
+            module.registerFeatureHook(module.prepareFeatureHook(count,"rm.ui.native_scene.call_time",false).intercept(chain->{
+                String text=(String)chain.proceed();
+                NativeIslandScenes owner=selected;
+                return owner!=null && owner.usable() && type.isInstance(chain.getThisObject())
+                        && chain.getThisObject()==field(owner.permanent,"mCallIsland") ? callTimer(text):text;
+            }));
+        }catch(ReflectiveOperationException unavailable){module.logFeatureError("NATIVE_CALL_TIME_CONTRACT",unavailable);}
+    }
+
     private static void installRecorderText(AugmentModule module,ClassLoader loader) {
         try {
             Class<?> type=Class.forName(OEM+"islands.RecorderIsland",false,loader);
@@ -433,6 +515,7 @@ final class NativeIslandScenes {
     void start() {
         if (selected != null && selected != this) selected.close();
         selected = this;
+        appearance=new OrdinaryIslandAppearance(context);
         root.addOnAttachStateChangeListener(rootLifecycle);
         root.getViewTreeObserver().addOnGlobalLayoutListener(layoutChanged);
         try {
@@ -514,6 +597,10 @@ final class NativeIslandScenes {
     }
 
     void configurationChanged() {
+        if(appearance!=null && appearance.read())try{
+            SystemUiAdapter.callIfPresent(permanent,"updateResources");
+            SystemUiAdapter.callIfPresent(permanent,"updateDynamicWindowParams");
+        }catch(ReflectiveOperationException | RuntimeException e){report("ordinary_geometry_refresh_unavailable:"+reason(e));}
         if (cardsBridge != null) cardsBridge.configurationChanged();
         if(!usable())return;
         if (field(record, "mCurrentUserContext") != recordContext) {

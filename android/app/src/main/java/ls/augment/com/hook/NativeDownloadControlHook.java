@@ -130,8 +130,7 @@ final class NativeDownloadControlHook {
             Runnable configuration=()->worker.post(()->{synchronized(this){active.clear();}refreshNative();reconcile();});
             boolean receiverReady=false,observerReady=false;
             try{
-                if(Build.VERSION.SDK_INT>=33)context.registerReceiver(commands,filter,null,worker,Context.RECEIVER_NOT_EXPORTED);
-                else context.registerReceiver(commands,filter,null,worker);
+                context.registerReceiver(commands,filter,null,worker,Context.RECEIVER_NOT_EXPORTED);
                 receiverReady=true;
                 context.getContentResolver().registerContentObserver(ALL,true,observer);observerReady=true;
                 if(!FeatureSettings.addSnapshotListener(context,configuration))throw new IllegalStateException("configuration observer");

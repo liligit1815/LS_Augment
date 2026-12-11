@@ -49,7 +49,7 @@ SOURCES = {
     "ls/augment/com/AppConfig.java": r'''package ls.augment.com;public final class AppConfig {public static final String DIAGNOSTICS="diagnostics";public static boolean enabled=true,media=true;public AppConfig(android.content.Context c){}public boolean getBoolean(String k){return getBoolean(k,false);}public boolean getBoolean(String k,boolean d){return "media".equals(k)?media:enabled;}}''',
     "ls/augment/com/AtomicWorkbenchConfig.java": HOOK["SOURCES"]["ls/augment/com/AtomicWorkbenchConfig.java"],
     "ls/augment/com/BuildConfig.java": "package ls.augment.com;public class BuildConfig {public static final int VERSION_CODE=20571;}",
-    "ls/augment/com/AtomicWorkbenchReadinessEvidence.java": "package ls.augment.com;public class AtomicWorkbenchReadinessEvidence {public static boolean matches(android.content.Context c,String k,String v){return false;}}",
+    "ls/augment/com/AtomicWorkbenchReadinessEvidence.java": "package ls.augment.com;public class AtomicWorkbenchReadinessEvidence {static String value(String key){return \"\";}public static boolean matches(android.content.Context c,String k,String v){return false;}}",
     # This suite drives the authenticated memory source. The independent bound
     # LinkSDK client has its own production transport suite, so it stays idle here.
     "ls/augment/com/AtomicWorkbenchAmapLinkClient.java": r'''package ls.augment.com;final class AtomicWorkbenchAmapLinkClient {boolean closed,ended;long route;int updates;AtomicWorkbenchAmapLinkClient(android.content.Context c,long started){}boolean isClosed(){return closed;}void touch(){}void clearFrame(){}void routeState(long r,boolean e){route=r;ended=e;updates++;}void close(){closed=true;}android.os.Bundle merge(android.os.Bundle b){return b;}}''',

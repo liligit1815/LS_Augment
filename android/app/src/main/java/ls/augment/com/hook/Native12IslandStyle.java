@@ -31,9 +31,10 @@ final class Native12IslandStyle {
     }
     static int background(Context context){return IslandVisualSpec.background(night(context));}
     static GradientDrawable background(Context context,boolean panel){
-        GradientDrawable shape=new GradientDrawable();shape.setColor(background(context));
+        boolean transparent=FeatureSettings.enabled(context,panel?ls.augment.com.IslandSceneRegistry.PANEL_STYLE:ls.augment.com.IslandSceneRegistry.COMPACT_STYLE);
+        GradientDrawable shape=new GradientDrawable();shape.setColor(transparent?android.graphics.Color.TRANSPARENT:background(context));
         shape.setCornerRadius(dp(context,panel?PANEL_RADIUS:COMPACT_HEIGHT/2));
-        shape.setStroke(Math.max(1,dp(context,.5f)),IslandVisualSpec.BORDER);return shape;
+        if(!transparent)shape.setStroke(Math.max(1,dp(context,.5f)),IslandVisualSpec.BORDER);return shape;
     }
     static void text(TextView view,int size,boolean primary){
         Context context=view.getContext();view.setTextSize(TypedValue.COMPLEX_UNIT_SP,size);

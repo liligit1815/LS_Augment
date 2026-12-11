@@ -47,8 +47,12 @@ SOURCES = {
     'ls/augment/com/hook/SettingsEntryBindings.java': (ROOT / 'android/app/src/main/java/ls/augment/com/hook/SettingsEntryBindings.java').read_text(encoding='utf-8'),
     'ls/augment/com/hook/TestSettingsTargetMatcher.java': (ROOT / 'tools/TestSettingsTargetMatcher.java').read_text(encoding='utf-8'),
     'ls/augment/com/ConfigSchema.java': 'package ls.augment.com; public final class ConfigSchema {' + ''.join(f'public static final String {key}="{key}";' for key in constants) + 'public static boolean isRuntimeKey(String key){return "flag".equals(key);}public static boolean truthy(String value){return "1".equals(value)||"true".equalsIgnoreCase(value)||"yes".equalsIgnoreCase(value)||"on".equalsIgnoreCase(value);} }',
-    'ls/augment/com/ConfigSnapshot.java': '''package ls.augment.com; public final class ConfigSnapshot {public final int schemaVersion=1;public final String scope="device",checksum;public final long revision,updatedAt;private final String flag;private ConfigSnapshot(long r,String f,long t){revision=r;updatedAt=t;flag=f;checksum=r+":"+f+(t==r?"":":"+t);}public static ConfigSnapshot parse(String raw){if(raw==null)return null;String[] p=raw.split(":");long r=Long.parseLong(p[0]);return new ConfigSnapshot(r,p[1],p.length>2?Long.parseLong(p[2]):r);}public static final class ParseResult{public final ConfigSnapshot snapshot;public final String error;ParseResult(ConfigSnapshot s){snapshot=s;error=s==null?"invalid":"";}}public static ParseResult parseDetailed(String raw){return new ParseResult(parse(raw));}public static ConfigSnapshot safeDefaults(){return parse("1:0");}public String get(String key){return flag;} }''',
-    'ls/augment/com/hook/HookTelemetry.java': '''package ls.augment.com.hook;final class HookTelemetry {static void event(String message){} }''',
+    'ls/augment/com/ConfigSnapshot.java': '''package ls.augment.com; public final class ConfigSnapshot {public final int schemaVersion=1;public final String scope="device",checksum;public final long revision,updatedAt;private final String flag;private ConfigSnapshot(long r,String f,long t){revision=r;updatedAt=t;flag=f;checksum=r+":"+f+(t==r?"":":"+t);}public static ConfigSnapshot parse(String raw){if(raw==null)return null;String[] p=raw.split(":");long r=Long.parseLong(p[0]);return new ConfigSnapshot(r,p[1],p.length>2?Long.parseLong(p[2]):r);}public static final class ParseResult{public final ConfigSnapshot snapshot;public final String error;ParseResult(ConfigSnapshot s){snapshot=s;error=s==null?"invalid":"";}}public static ParseResult parseDetailed(String raw){return new ParseResult(parse(raw));}public static ConfigSnapshot safeDefaults(){return parse("1:0");}public java.util.Map<String,String> values(){String[] v=flag.split("~");return java.util.Map.of("flag",v[0],"island_lyric_info",v.length>1?v[1]:"0","island_panel_surface",v.length>2?v[2]:"0");}public String get(String key){return values().getOrDefault(key,values().get("flag"));} }''',
+    'ls/augment/com/hook/HookTelemetry.java': '''package ls.augment.com.hook;final class HookTelemetry {static void event(String message){} static boolean detailEnabled(){return true;} static String systemReceiptSession(){return null;} static void runtimeRequest(android.os.Bundle b){} }''',
+    'ls/augment/com/IslandSceneRegistry.java': 'package ls.augment.com;public class IslandSceneRegistry{public static final java.util.List<String> APPEARANCE=java.util.List.of("island_panel_surface");public static boolean isLyricDisplayKey(String key){return key.equals("island_lyric_info");}}',
+    'ls/augment/com/hook/AtomicWorkbenchGestureHook.java': 'package ls.augment.com.hook;class AtomicWorkbenchGestureHook{static void requestObservation(){}}',
+    'ls/augment/com/hook/CompetitiveKeyHook.java': 'package ls.augment.com.hook;class CompetitiveKeyHook{static void publishLegacyReadiness(){} static android.os.Bundle readiness(){return null;}}',
+    'ls/augment/com/hook/LiftArcRuntime.java': 'package ls.augment.com.hook;class LiftArcRuntime{static void requestObservation(){}}',
     'ls/augment/com/hook/FeatureSettings.java': source,
     'ls/augment/com/hook/TestFeatureSettingsAsync.java': r'''
 package ls.augment.com.hook;
@@ -469,6 +473,26 @@ public final class TestFeatureSettingsAsync {
         System.out.println("PASS observed OEM entry: disabled native return, enabled behavior, registration/execution distinction and configuration witness");
     }
     public static void main(String[] args)throws Throwable {
+        if(args.length>0&&args[0].equals("music_config")){
+            var publish=FeatureSettings.class.getDeclaredMethod("publishSnapshot",ConfigSnapshot.class,boolean.class);
+            publish.setAccessible(true);
+            publish.invoke(null,ConfigSnapshot.parse("2:0"),true);
+            var regular=new java.util.concurrent.atomic.AtomicInteger();
+            var music=new java.util.concurrent.atomic.AtomicInteger();
+            var list=FeatureSettings.class.getDeclaredField("LISTENERS");list.setAccessible(true);
+            ((java.util.List<Runnable>)list.get(null)).add(regular::incrementAndGet);
+            FeatureSettings.watchIslandLyrics(music::incrementAndGet);
+            publish.invoke(null,ConfigSnapshot.parse("3:0~1"),true);
+            until(()->music.get()==1);check(regular.get()==0,"lyric-only change reached another hook");
+            publish.invoke(null,ConfigSnapshot.parse("4:1~0"),true);
+            until(()->music.get()==2);check(regular.get()==1,"mixed snapshot lost a normal listener");
+            var appearance=new java.util.concurrent.atomic.AtomicInteger();
+            ((java.util.List<Runnable>)list.get(null)).add((FeatureSettings.IslandAppearanceListener)appearance::incrementAndGet);
+            publish.invoke(null,ConfigSnapshot.parse("5:1~0~1"),true);
+            until(()->appearance.get()==1);
+            check(regular.get()==1 && music.get()==2,"appearance-only refresh reset an existing island session");
+            System.out.println("PASS lyric-only, appearance-only and mixed config dispatch");return;
+        }
         if(args.length>0&&args[0].equals("host_context")){
             providerGate.countDown();WRITE_GATE.countDown();AtomicInteger foreignCalls=new AtomicInteger();
             Context foreign=new Context(new Resolver(){@Override public Bundle call(Uri uri,String method,String key,Bundle extras){foreignCalls.incrementAndGet();throw new SecurityException("android does not own app uid");}},"android"){
@@ -660,5 +684,5 @@ with tempfile.TemporaryDirectory(prefix='ls-feature-settings-async-') as directo
     classes = temporary / 'classes'
     subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '17', '-d', str(classes), *files], check=True)
     subprocess.run(['java', '-cp', str(classes), 'ls.augment.com.hook.TestSettingsTargetMatcher'], check=True, timeout=20)
-    for case in ('host_context', 'remote', 'provider_only', 'hidden_binding', 'diagnostic_retry', 'verified_off_guard', 'boot_startup', 'provider_recovery', 'launcher_publication_wait', 'auxiliary_outage_observer', 'diagnostic_queue_full', 'home_readiness_priority'):
+    for case in ('music_config', 'host_context', 'remote', 'provider_only', 'hidden_binding', 'diagnostic_retry', 'verified_off_guard', 'boot_startup', 'provider_recovery', 'launcher_publication_wait', 'auxiliary_outage_observer', 'diagnostic_queue_full', 'home_readiness_priority'):
         subprocess.run(['java', '-cp', str(classes), 'ls.augment.com.hook.TestFeatureSettingsAsync', case], check=True, timeout=20)

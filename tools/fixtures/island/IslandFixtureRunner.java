@@ -201,12 +201,31 @@ public final class IslandFixtureRunner extends Instrumentation {
     private long audioPosition(){return track==null?0:Math.min(AUDIO_SECONDS*1000L,audioPositionBase+
             Math.max(0,Integer.toUnsignedLong(track.getPlaybackHeadPosition())-audioFramesBase)*1000/SAMPLE_RATE);}
     private void releaseAudio(){if(track!=null){track.release();track=null;}}
-    private String mediaTitle(){return audioPlayback?"Duo 音频验证 · 第 "+trackNumber+" 段":"DuoIsland "+runId;}
-    private void metadata(){session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_MEDIA_ID,runId+"-"+trackNumber)
+    private String mediaTitle(){
+        if(!audioPlayback)return "DuoIsland "+runId;
+        boolean peerLyrics=PACKAGE.endsWith(".peer") && Boolean.parseBoolean(arguments.getString("lyricInfo","false"));
+        return (peerLyrics?"Duo 第二播放器 · 第 ":"Duo 音频验证 · 第 ")+trackNumber+" 段";
+    }
+    private void metadata(){MediaMetadata.Builder builder=new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_MEDIA_ID,runId+"-"+trackNumber)
             .putString(MediaMetadata.METADATA_KEY_TITLE,mediaTitle()).putString(MediaMetadata.METADATA_KEY_ARTIST,audioPlayback?"本机零采样音频":"自有无声测试事件")
             .putString(MediaMetadata.METADATA_KEY_ALBUM,"Duo 本机媒体验证")
             .putString("lyrics",trackNumber%2==1?"[00:01.00]第一句\n[00:04.00]第二句\n[00:04.00]Second line":"")
-            .putLong(MediaMetadata.METADATA_KEY_DURATION,audioPlayback?AUDIO_SECONDS*1000L:0).putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,cover).build());}
+            .putLong(MediaMetadata.METADATA_KEY_DURATION,audioPlayback?AUDIO_SECONDS*1000L:0).putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,cover);
+        if (Boolean.parseBoolean(arguments.getString("lyricInfo","false")) && trackNumber%2==1) {
+            StringBuilder words=new StringBuilder(), roma=new StringBuilder();
+            for(int s=0;s<180;s+=4){
+                String first=String.format(java.util.Locale.ROOT,"%02d:%02d.00",s/60,s%60);
+                String mid=String.format(java.util.Locale.ROOT,"%02d:%02d.00",(s+2)/60,(s+2)%60);
+                String end=String.format(java.util.Locale.ROOT,"%02d:%02d.00",(s+4)/60,(s+4)%60);
+                words.append('[').append(first).append("]<").append(first).append(PACKAGE.endsWith(".peer")?">星河越过云层<":">晨光沿着山坡<")
+                        .append(mid).append(">走向远方第").append(s/4+1).append("句<").append(end).append(">\n");
+                roma.append('[').append(first).append(PACKAGE.endsWith(".peer")?"]xing he ":"]chen guang ").append(s/4+1).append('\n');
+            }
+            try {builder.putString("lyricInfo",new JSONObject().put("songId",runId+"-"+trackNumber)
+                    .put("songName",mediaTitle()).put("rawLyric",words.toString()).put("roma",roma.toString()).toString());}
+            catch(org.json.JSONException malformed){throw new IllegalStateException(malformed);}
+        }
+        session.setMetadata(builder.build());}
     private void seek(long requested){
         if(track!=null){boolean playing=ownAudioPlaying();if(playing)track.pause();
             long position=Math.max(0,Math.min(AUDIO_SECONDS*1000L-1,requested));

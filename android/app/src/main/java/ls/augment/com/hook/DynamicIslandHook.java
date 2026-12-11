@@ -211,6 +211,8 @@ final class DynamicIslandHook {
         IslandDownloadPolicy.Entry<StatusBarNotification> download;
         final MediaSessionManager sessions;final KeyguardManager keyguard;final PowerManager power;
         final Runnable config=this::configure,tick=this::refresh;
+        final FeatureSettings.IslandAppearanceListener appearance=this::appearanceChanged;
+        private void appearanceChanged(){if(!closed && enabled)nativeHost.appearanceChanged();}
         final Runnable firstExpansion=this::expandFirst;
         String firstKey;
         int firstKind,entryWaits;
@@ -307,7 +309,7 @@ final class DynamicIslandHook {
             if(visible!=observedHostVisible){observedHostVisible=visible;requestRefresh();}
             return true;
         }
-        void start(){NativeIslandSettingsHook.attach(context);FeatureSettings.addSnapshotListener(context,config);configure();}
+        void start(){NativeIslandSettingsHook.attach(context);FeatureSettings.addSnapshotListener(context,config);FeatureSettings.addSnapshotListener(context,appearance);configure();}
         boolean option(String suffix){
             if (("music".equals(suffix)||"charging".equals(suffix))
                     && !FeatureSettings.enabled(context,ls.augment.com.SystemUiOptions.ISLAND)) return false;
@@ -782,7 +784,7 @@ final class DynamicIslandHook {
             chargeActivity.reset();
             if(receiving)try{context.unregisterReceiver(receiver);}catch(RuntimeException ignored){}receiving=false;
         }
-        void close(){closed=true;waitingMessages.clear();MAIN.removeCallbacks(tick);FeatureSettings.removeSnapshotListener(config);stopListening();nativeHost.close();
+        void close(){closed=true;waitingMessages.clear();MAIN.removeCallbacks(tick);FeatureSettings.removeSnapshotListener(config);FeatureSettings.removeSnapshotListener(appearance);stopListening();nativeHost.close();
             host.removeOnLayoutChangeListener(hostLayout);
             if(host.getViewTreeObserver().isAlive())host.getViewTreeObserver().removeOnPreDrawListener(hostVisibility);}
     }

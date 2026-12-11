@@ -33,8 +33,9 @@ public final class DeviceRegressionRunner extends Instrumentation {
             Context context = getTargetContext();
             String operation = arguments.getString("operation", "snapshot");
             // Enumeration diagnostics must not initialize or migrate configuration.
-            AppConfig config = "package-enumeration".equals(operation) || "ui-navigation".equals(operation)
-                    || "resource-boundaries".equals(operation) || "resource-endurance".equals(operation)
+            AppConfig config = "feedback-auto-log".equals(operation) || "island-player-metadata".equals(operation)
+                    || "package-enumeration".equals(operation) || "ui-navigation".equals(operation)
+                    || "resource-telemetry".equals(operation) || "resource-export".equals(operation) || "resource-boundaries".equals(operation) || "resource-endurance".equals(operation)
                     || "health-queue-pressure".equals(operation)
                     || "atomic-workbench-input".equals(operation) || "atomic-workbench-smoke".equals(operation)
                     || "atomic-workbench-workspace".equals(operation)
@@ -103,13 +104,16 @@ public final class DeviceRegressionRunner extends Instrumentation {
                     .put("installedModuleVersion", context.getPackageManager().getPackageInfo(context.getPackageName(), 0).getLongVersionCode())
                     .put("at", System.currentTimeMillis());
             switch (operation) {
+                case "island-player-metadata":
+                    report.put("media", IslandPlayerMetadataCase.observe(this, arguments.getString("player", "")));
+                    break;
                 case "island-navigation-presentation": {
                     JSONObject navigation = ls.augment.com.hook.IslandNavigationDeviceCases.run(this,
                             "true".equals(arguments.getString("observeSilence")));
                     navigation.put("islandEnabled", config.get(SystemUiOptions.ISLAND))
                             .put("navigationEnabled", config.get("ls_augment_native_island_scene_support_navigation"));
                     JSONArray processes = new JSONArray();
-                    for (Object value : context.getSharedPreferences("hook-processes", Context.MODE_PRIVATE).getAll().values()) {
+                    for (Object value : TelemetryCapture.collect().values()) {
                         if (!(value instanceof String)) continue;
                         JSONObject record = new JSONObject((String) value);
                         String process = record.optString("process");
@@ -144,6 +148,9 @@ public final class DeviceRegressionRunner extends Instrumentation {
                     break;
                 case "feedback-notifications":
                     report.put("notifications",FeedbackNotificationCases.run(context,"true".equals(arguments.getString("clear"))));
+                    break;
+                case "feedback-auto-log":
+                    report.put("feedback", FeedbackSubmissionCases.run(this));
                     break;
                 case "native-island-clock-scope":
                 case "native-island-recorder-scope":
@@ -413,14 +420,23 @@ public final class DeviceRegressionRunner extends Instrumentation {
                     report.put("logRepairFixture",LogRepairDeviceCases.run(context));
                     result.putString("logRepairFixture",report.getJSONObject("logRepairFixture").toString());
                     break;
+                case "resource-export": {
+                    JSONObject summary=ResourceTelemetryDeviceCases.verifyExport(context);
+                    report.put("resourceExport",summary);result.putString("resourceExport",summary.toString());break;
+                }
+                case "resource-telemetry": {
+                    JSONObject observation=ResourceTelemetryDeviceCases.observe(context,
+                            Integer.parseInt(arguments.getString("seconds","0")));
+                    report.put("resourceTelemetry",observation);result.putString("resourceTelemetry",observation.toString());
+                    break;
+                }
                 case "log-repair-export": {
-                    byte[] export=DiagnosticExport.build(context).getBytes(StandardCharsets.UTF_8);
                     File exportFolder=new File(context.getFilesDir(),"device-regression-results");
                     if(!exportFolder.isDirectory()&&!exportFolder.mkdirs())throw new java.io.IOException("Cannot create diagnostic export folder");
                     File exportFile=new File(exportFolder,"log-repair-export.txt");
-                    Files.write(exportFile.toPath(),export);
+                    DiagnosticExport.write(context,exportFile,()->false);
                     JSONObject summary=new JSONObject().put("path",exportFile.getAbsolutePath())
-                            .put("bytes",export.length).put("moduleVersion",BuildConfig.VERSION_NAME);
+                            .put("bytes",exportFile.length()).put("moduleVersion",BuildConfig.VERSION_NAME);
                     report.put("logRepairExport",summary);result.putString("logRepairExport",summary.toString());
                     break;
                 }

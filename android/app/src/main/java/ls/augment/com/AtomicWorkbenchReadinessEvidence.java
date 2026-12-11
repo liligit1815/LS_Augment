@@ -7,9 +7,11 @@ import org.json.JSONObject;
 final class AtomicWorkbenchReadinessEvidence {
     private AtomicWorkbenchReadinessEvidence() { }
 
+    static String value(String key) {return LiveDiagnosticValues.read(key);}
+
     static boolean matches(Context context, String key, String value) {
         try {
-            JSONObject source = new JSONObject(context.getSharedPreferences(DiagnosticEvidenceStore.STORE, 0).getString(key, "{}"));
+            JSONObject source = new JSONObject(DiagnosticEvidenceStore.metadata(context,key));
             int pid = source.optInt("pid", -1);
             String process = source.optString("process", "");
             if (!("system_server".equals(process) || "system".equals(process))) return false;

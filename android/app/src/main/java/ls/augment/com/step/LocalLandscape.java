@@ -14,12 +14,14 @@ final class LocalLandscape {
     static final class Token{
         final Object state;final int rotation;
         Object surface;
+        boolean reportedTransitionFinish;
         Token(Object state,int rotation){this.state=state;this.rotation=rotation;}
     }
     static int rotation, applied, released;
     static Method start, finish, leash;
     static Method updateRotation;
     static Method displayRotation,displayOrientation,nativeOrientation,sendConfiguration;
+    static IBinder finishingTransition; // Scoped to the native callback under Wm.lock.
     static IBinder entryOwner;
     static long entryDeadline;
     static Method exact(Class<?> owner,String name,Class<?> result,Class<?>... args)throws ReflectiveOperationException{
@@ -71,7 +73,17 @@ final class LocalLandscape {
             StepHook finishing=new StepHook(){
                 protected void beforeHookedMethod(MethodHookParam p){
                     Token held=tokens.get(p.thisObject);
-                    if(held!=null && field(p.thisObject,"mFixedRotationTransformState")==held.state)p.setObjectExtra("stepRotation",held);
+                    if(held==null || field(p.thisObject,"mFixedRotationTransformState")!=held.state)return;
+                    if(p.args.length==0 && keepMainRotation(p.thisObject,held)){
+                        p.setResult(null);
+                        if(!held.reportedTransitionFinish){
+                            held.reportedTransitionFinish=true;
+                            diagnostic("MAIN_ROTATION","kept_at_transition_finish;task="+field(call(p.thisObject,"getTask"),"mTaskId")
+                                    +";rotation="+held.rotation);
+                        }
+                        return;
+                    }
+                    p.setObjectExtra("stepRotation",held);
                 }
                 protected void afterHookedMethod(MethodHookParam p){
                     Token held=(Token)p.getObjectExtra("stepRotation");
@@ -82,6 +94,7 @@ final class LocalLandscape {
             StepHooks.hookMethod(finish,finishing);
             try{StepHooks.hookMethod(exact(token,"finishFixedRotationTransform",void.class,Runnable.class),finishing);}
             catch(NoSuchMethodException absent){/* Older native callers use the no-argument contract. */}
+            installMainTransitionScope(cl,ar,token);
             StepHooks.hookMethod(surfaceRotation,new StepHook(){protected void afterHookedMethod(MethodHookParam p){
                 if(!scene() || !Thread.holdsLock(Wm.lock))return;
                 try{fit(p.thisObject,p.args[0],p.args[2]);}catch(Exception|LinkageError e){error(e);}
@@ -113,9 +126,19 @@ final class LocalLandscape {
                     }});
                 }
             }
-            StepHooks.hookMethod(request,new StepHook(){protected void beforeHookedMethod(MethodHookParam p){
-                if(scene() && Thread.holdsLock(Wm.lock))try{refresh(p.thisObject,(Integer)p.args[0]);}catch(Throwable e){error(e);}
-            }});
+            StepHooks.hookMethod(request,new StepHook(){
+                protected void beforeHookedMethod(MethodHookParam p){
+                    if(scene() && Thread.holdsLock(Wm.lock))try{
+                        if(side(p.thisObject))refresh(p.thisObject,(Integer)p.args[0]);
+                    }catch(Throwable e){error(e);}
+                }
+                protected void afterHookedMethod(MethodHookParam p){
+                    if(!p.hasThrowable() && scene() && Thread.holdsLock(Wm.lock))try{
+                        // WM may reject or remap a player request. Use the committed orientation.
+                        if(p.thisObject==main())refresh(p.thisObject,null);
+                    }catch(Throwable e){error(e);}
+                }
+            });
             StepHooks.hookMethod(resolver,new StepHook(){protected void beforeHookedMethod(MethodHookParam p){
                 if(Thread.holdsLock(Wm.lock) && field(p.thisObject,"mDisplayContent")==Wm.display){
                     if(entryOwner!=null && entryOwner.isBinderAlive() && android.os.SystemClock.uptimeMillis()<entryDeadline)p.setResult(0);
@@ -124,6 +147,43 @@ final class LocalLandscape {
             }});
             available=true;
         }catch(Throwable e){report(null,0,"独立横屏入口不可用："+e,-1);}
+    }
+    static void installMainTransitionScope(ClassLoader loader,Class<?> activity,Class<?> windowToken){
+        try{
+            Class<?> display=Class.forName("com.android.server.wm.DisplayContent",false,loader);
+            Class<?> listener=Class.forName(display.getName()+"$FixedRotationTransitionListener",false,loader);
+            Method callback=exact(listener,"onAppTransitionFinishedLocked",void.class,IBinder.class);
+            if(callback.getDeclaringClass()!=listener || StepMembers.findField(listener,"this$0").getType()!=display
+                    || StepMembers.findField(display,"mFixedRotationLaunchingApp").getType()!=activity
+                    || StepMembers.findField(windowToken,"token").getType()!=IBinder.class
+                    || StepMembers.findField(activity,"finishing").getType()!=boolean.class)
+                throw new NoSuchFieldException("fixed rotation transition ownership");
+            exact(activity,"isVisibleRequested",boolean.class);
+            StepHooks.hookMethod(callback,new StepHook(){
+                protected void beforeHookedMethod(MethodHookParam p){
+                    if(!Thread.holdsLock(Wm.lock))return;
+                    if(finishingTransition!=null)p.setObjectExtra("previous",finishingTransition);
+                    finishingTransition=scene() && !tokens.isEmpty() && field(p.thisObject,"this$0")==Wm.display
+                            ? (IBinder)p.args[0] : null;
+                }
+                protected void afterHookedMethod(MethodHookParam p){
+                    if(Thread.holdsLock(Wm.lock))finishingTransition=(IBinder)p.getObjectExtra("previous");
+                }
+            });
+        }catch(ReflectiveOperationException | RuntimeException | LinkageError missing){
+            report(null,0,"主窗转场结束监听能力缺失，沿用已有旋转路径："+missing,-1);
+        }
+    }
+    // The native listener can clear a visible activity's local transform after every
+    // transition when the physical display has no fixed-rotation launching app.
+    static boolean keepMainRotation(Object activity,Token held){
+        if(!Thread.holdsLock(Wm.lock) || finishingTransition==null || changing || !scene()
+                || field(activity,"token")!=finishingTransition || activity!=main()
+                || field(Wm.display,"mFixedRotationLaunchingApp")!=null || (Boolean)field(activity,"finishing")
+                || !(Boolean)call(activity,"isVisibleRequested"))return false;
+        int request=(Integer)call(activity,"getRequestedOrientation");
+        return (activity==manualApp || landscape(request))
+                && held.rotation==(request==ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE?3:1);
     }
     static boolean scene(){return available && active && !ending && logical!=null && logical.width()<logical.height() && Wm.active;}
     static void prepareEntry(android.content.Intent request,android.os.ResultReceiver reply)throws Exception{

@@ -49,7 +49,17 @@ public final class SystemUiOptions {
         out.add(EnhancementOption.toggle(IslandToastRules.ENABLED,"system","文字提示（Toast）","按应用读取系统标准文字提示，可上岛、替换或按关键词过滤。沿用红魔原生提示结束流程；缺少能力或无法显示时保留原提示。自定义视图提示不参与；锁屏、息屏、横屏和控制中心打开时不接管。"));
         out.add(EnhancementOption.custom(IslandToastRules.KEY,"system","文字提示应用规则","应用、关键词、时限及首次和更新展开规则。","",IslandToastRules::normalize));
         out.add(EnhancementOption.choice(PREFIX+"island_face_theme","system","识别反馈","跟随本轮人脸认证状态更新图标颜色，继续使用红魔原厂动画。",1,"原厂","状态色"));
-        out.add(EnhancementOption.choice(PREFIX+"island_lyrics_source","system","歌词来源","优先读取播放器时间轴。选择联网补充时，使用歌名、歌手和时长匹配所选服务。",0,"仅播放器","自动匹配","网易云音乐","酷狗音乐","汽水音乐","LRCLIB"));
+        out.add(EnhancementOption.toggle(IslandSceneRegistry.LYRIC_HIGHLIGHT,"system","逐字高亮","歌词含逐字起止时间时，在音乐岛标出当前唱到的字词。"));
+        out.add(EnhancementOption.integer(IslandSceneRegistry.COMPACT_WIDTH,"system","宽度（%）","100% 使用原有自动宽度；调整值相对每个场景的自动宽度，受原厂单岛、双岛及屏幕空间限制。",100,75,160));
+        out.add(EnhancementOption.integer(IslandSceneRegistry.COMPACT_HEIGHT,"system","高度（%）","按当前岛的自然高度调整底板，内容和触摸区域保持可用。100% 为自动。",100,75,130));
+        out.add(EnhancementOption.choice(IslandSceneRegistry.COMPACT_STYLE,"system","底板样式","透明时保留岛内文字、图标和操作。",0,"深黑","透明"));
+        out.add(EnhancementOption.integer(IslandSceneRegistry.PANEL_WIDTH,"system","宽度（%）","100% 使用原有面板宽度，实际宽度受当前窗口和内容限制。",100,75,125));
+        out.add(EnhancementOption.integer(IslandSceneRegistry.PANEL_HEIGHT,"system","高度（dp）","0 为随内容自动。指定高度时至少容纳当前内容及原有操作，最高到可用屏幕边界。",0,0,480));
+        out.add(EnhancementOption.choice(IslandSceneRegistry.PANEL_STYLE,"system","底板样式","透明时保留来源提供的封面、按钮和内容。",0,"深黑","透明"));
+        out.add(EnhancementOption.toggle(IslandSceneRegistry.LYRIC_SCROLL,"system","紧凑歌词滚动","播放时横向滚动紧凑音乐岛内放不下的歌词。"));
+        out.add(EnhancementOption.toggle(IslandSceneRegistry.LYRIC_SECONDARY,"system","补充歌词副行","展开音乐岛缺少译文时，依次显示罗马音或下一句歌词。"));
+        out.add(EnhancementOption.toggle(IslandSceneRegistry.LYRIC_INFO,"system","读取 LyricInfo 歌词","在音乐岛读取当前播放器提供的逐行或逐字时间轴，缺失时使用原歌词来源。"));
+        out.add(EnhancementOption.choice(IslandSceneRegistry.LYRIC_SOURCE,"system","歌词来源","优先读取播放器时间轴。选择联网补充时，使用歌名、歌手和时长匹配所选服务。",0,"仅播放器","自动匹配","网易云音乐","酷狗音乐","汽水音乐","LRCLIB"));
         for(String key:new String[]{IslandChargeConfig.LEFT,IslandChargeConfig.RIGHT})
             out.add(EnhancementOption.choice(key,"system",key.equals(IslandChargeConfig.LEFT)?"充电岛左侧":"充电岛右侧","从手机电池读数更新，缺少读数时沿用原厂字段。",0,"原厂","功率","电压","电流","电量","温度"));
         out.add(EnhancementOption.choice(IslandChargeConfig.DURATION,"system","充电岛停留","沿用系统时机，或在连接电源期间调整停留时间。",0,"原厂","指定时长","持续显示"));

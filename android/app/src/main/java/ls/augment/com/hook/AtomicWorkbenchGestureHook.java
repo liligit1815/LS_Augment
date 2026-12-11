@@ -43,7 +43,7 @@ public final class AtomicWorkbenchGestureHook {
             new ArrayBlockingQueue<>(2), task -> { Thread thread = new Thread(task, "Duo-WorkbenchGesture"); thread.setDaemon(true); return thread; });
     private static final ThreadPoolExecutor DIAGNOSTICS = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(2), task -> { Thread thread = new Thread(task, "Duo-WorkbenchEvidence"); thread.setDaemon(true); return thread; });
-    private static boolean installed, heartbeatStarted;
+    private static boolean installed;
 
     // Process-owned hook/controller or explicitly retired session; retain its existing owner lifecycle (see stage3 lint ledger).
     //noinspection StaticFieldLeak
@@ -106,31 +106,19 @@ public final class AtomicWorkbenchGestureHook {
             module.deoptimize(method);
             installed = true;
             installationFailure = "";
-            startHeartbeat();
+            requestObservation();
             return 1;
         } catch (Throwable error) {
             installationFailure = "本机系统缺少可用的全局手势接口（" + error.getClass().getSimpleName() + "）";
             module.logFeatureError("ATOMIC_WORKBENCH_GESTURE_UNAVAILABLE", error);
-            startHeartbeat();
+            requestObservation();
             return 0;
         }
     }
 
-    private static void startHeartbeat() {
-        if (heartbeatStarted || Looper.getMainLooper() == null) return;
-        heartbeatStarted = true;
-        Handler main = new Handler(Looper.getMainLooper());
-        main.post(new Runnable() {
-            public void run() {
-                try {
-                    // The main Handler only schedules work; even readiness reads belong off-thread.
-                    enqueueEvidence(attached);
-                } catch (Throwable ignored) { /* A diagnostic transport failure cannot break system_server. */ }
-                finally { main.postDelayed(this, 15000L); }
-            }
-        });
+    static void requestObservation() {
+        if(entryModule!=null)enqueueEvidence(attached);
     }
-
 
     // Measure the host's actual system inset resource; the existing missing-ID fallback is required across OEM layouts.
     // Names belong to runtime OEM/module packages, not this APK's compile-time resources; preserve missing-resource fallback.

@@ -42,6 +42,10 @@ final class ProviderDiagnostics {
         // Bound expensive normalization, preference snapshots and disk requests at the boundary.
         if (!POLICY.allowRequest(callerUid, SystemClock.elapsedRealtime())) return Result.THROTTLED;
         String normalized = DiagnosticWritePolicy.normalize(key, value);
+        if (LiveDiagnosticValues.owns(key)) {
+            if ((key.startsWith("ls_augment_atomic_") || CompetitiveKeyOptions.READY.equals(key)) && callerUid != Process.SYSTEM_UID) return Result.INVALID;
+            return DiagnosticEvidenceStore.record(context,callerUid,callerPid,key,normalized,extras)?Result.ACCEPTED:Result.INVALID;
+        }
         if (RuntimeEnvironment.LIFECYCLE.equals(key)) {
             if (callerUid != 1000) return Result.INVALID;
             RuntimeEnvironment.record(context, callerUid, normalized);
