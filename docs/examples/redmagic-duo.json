@@ -3,15 +3,15 @@
   "appId": "redmagic-duo",
   "packageName": "ls.augment.com",
   "release": {
-    "versionCode": 20957,
-    "versionName": "2.0.0-alpha1-test20957",
+    "versionCode": 20959,
+    "versionName": "2.0.0-alpha1-test20959",
     "minSdk": 35,
-    "publishedAt": "2026-12-11T15:15:08Z",
-    "notes": "- “关于”页新增 Bug 反馈和功能建议。反馈时自动填入设备和版本信息，可添加截图、录屏，也可选择附带日志。\n- 灵动岛新增“全局外观”，可分别调整收起和展开时的宽高，独立选择深黑或透明底板。\n- 音乐岛可读取播放器提供的逐字歌词，高亮当前字词。收起时可滚动长句，展开时可显示译文、罗马音或下一句。\n- 改善通知岛的点击展开与收起。关闭 Duo 灵动岛时，恢复原先的系统灵动岛开关状态。\n- 修复红魔 Step 主区播放短视频时反复旋转的问题，改善工作区缩放转场和侧边工具栏退出操作。\n- 自定义性能监测适配 GameAssist 16.5 浮窗，修复部分版本开启“隐藏破坏神模式提示”后仍弹出确认框的问题。\n- 减少后台诊断的重复写入，导出日志时按需收集运行状态。\n- 更新后请重启手机。",
+    "publishedAt": "2026-12-13T02:45:20Z",
+    "notes": "- 新增液冷控制，可固定慢、中、快档，驱动匹配时可选极限档。液冷启停跟随原厂开关，关闭固定后恢复原厂调节。\n- 自定义时钟新增日地支（J）、日干支（JJ）和农历月地支（n）。\n- 状态栏实时监控按整秒刷新，间隔可选 1～5 秒，减少温度、电流、功率和自定义网速的显示延迟。\n- 修复亮屏后时钟更新不及时、双行时钟透明度异常和温度单位显示错误。\n- 修复灵动岛歌词与标题重叠的问题，优化展开和收起时的歌词切换。\n- 修复极速连点安全锁状态显示不一致的问题，改善切回游戏后 AI 触发器的识别与恢复。\n- 优化反馈页返回操作，随附日志可记录近期功能异常，方便定位问题。\n- 更新后请重启手机。",
     "apk": {
-      "url": "https://github.com/liligit1815/lispacerelease/releases/download/redmagic-duo-v20957/redmagic-duo-20957.apk",
-      "size": 17111060,
-      "sha256": "f9cb44d307c535b8f44099c4c65992fb083034396f50954139e21b7bc86345c7",
+      "url": "https://github.com/liligit1815/lispacerelease/releases/download/redmagic-duo-v20959/redmagic-duo-20959.apk",
+      "size": 17149672,
+      "sha256": "fe80a07f20ccbfc85140f01d737f7574a0754e775ccab7a7e9d81a2e070954c7",
       "certificateSha256": "4e5c23c41de3d7d56f120309e9fe8dab7d53483c50ef18a176e00558abf7b8cb"
     }
   }
