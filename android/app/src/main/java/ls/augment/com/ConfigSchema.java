@@ -62,6 +62,8 @@ public final class ConfigSchema {
     public static final String SUPER_MIRROR_LOW_MODE = "ls_augment_super_mirror_low_mode";
     public static final String SUPER_MIRROR_DIABLO_COEXIST =
             "ls_augment_super_mirror_diablo_coexist";
+    public static final String LIQUID_FIXED_ENABLED = "ls_augment_liquid_fixed_enabled";
+    public static final String LIQUID_FIXED_LEVEL = "ls_augment_liquid_fixed_level";
     public static final String FAN_FIXED_ENABLED = "ls_augment_fan_fixed_enabled";
     public static final String FAN_FIXED_LEVEL = "ls_augment_fan_fixed_level";
     public static final String FAN_TILE_ENHANCEMENT_ENABLED = "ls_augment_fan_tile_enhancement_enabled";
@@ -124,6 +126,7 @@ public final class ConfigSchema {
     public static final String STATUSBAR_NETWORK_UPLOAD_MARK = "ls_augment_statusbar_network_upload_mark";
     public static final String STATUSBAR_NETWORK_DOWNLOAD_MARK = "ls_augment_statusbar_network_download_mark";
     public static final String STATUSBAR_NETWORK_DISPLAY = "ls_augment_statusbar_network_display";
+    public static final String STATUSBAR_METRICS_SECONDS = "ls_augment_statusbar_metrics_seconds";
     public static final String STATUSBAR_DUAL_LEFT = "ls_augment_statusbar_dual_left";
     public static final String STATUSBAR_DUAL_RIGHT = "ls_augment_statusbar_dual_right";
     public static final String STATUSBAR_CLOCK_ACROSS = "ls_augment_statusbar_clock_across";
@@ -266,6 +269,8 @@ public final class ConfigSchema {
         add(FREEFORM_EXCLUDED_APPS, "", true, AppPackageSet::normalize);
         addBoolean(SUPER_MIRROR_LOW_MODE, false);
         addBoolean(SUPER_MIRROR_DIABLO_COEXIST, false);
+        addBoolean(LIQUID_FIXED_ENABLED, false);
+        addInteger(LIQUID_FIXED_LEVEL, 3, 1, 4);
         addBoolean(FAN_FIXED_ENABLED, false);
         // Zero selected the retired RPM mode. Migrate it to the lowest valid level.
         add(FAN_FIXED_LEVEL, "1", true, value -> "0".equals(value) ? "1" : integer(value, 1, 5));
@@ -361,6 +366,7 @@ public final class ConfigSchema {
         addBoolean(STATUSBAR_NOTIFICATION_TWO_ROWS, true);
         addBoolean(STATUSBAR_NETWORK_TWO_ROWS, true);
         addInteger(STATUSBAR_NETWORK_DISPLAY, 0, 0, 4);
+        addInteger(STATUSBAR_METRICS_SECONDS, 1, 1, 5);
         add(STATUSBAR_NETWORK_UPLOAD_MARK, "↑", true, value -> length(value, 16));
         add(STATUSBAR_NETWORK_DOWNLOAD_MARK, "↓", true, value -> length(value, 16));
         addBoolean(STATUSBAR_DUAL_LEFT, false);

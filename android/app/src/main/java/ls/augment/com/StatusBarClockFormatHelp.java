@@ -42,14 +42,16 @@ final class StatusBarClockFormatHelp {
                 + "农历、干支与节气\n"
                 + "N：农历月名，如正、七、冬、腊、闰六；不带“月”字。\n"
                 + "NN：农历月干支，如丙申。\n"
+                + "n：单独显示农历月地支，如申。与 NN 一致，闰月沿用同月地支。\n"
                 + "NNN：农历月日，如八月十三；不含年份。\n"
                 + "NNNN 及更多 N：农历月日与当天节气；非节气日只显示月日。\n"
                 + "e：农历日，如初一、廿七、三十。\n"
+                + "J：日地支，如酉。JJ 及更多 J：日干支，如乙酉。按本行调整后的当地日期在午夜换日。\n"
                 + "Y：农历干支年，如丙午。大写 Y 在本模块中不表示周年份；公历年份使用小写 y。\n"
                 + "A：生肖，如马。\n"
                 + "t：当天节气，如秋分；非节气日为空。\n"
                 + "I：时辰地支，如子、午；II 及更多 I：时干支，按午夜换日。\n"
-                + "Y、A、e、t、G 重复字母不会改变含义。农历和节气按手机当地公历日期查询香港天文台 1901–2100 年历表，超出范围无效。\n\n"
+                + "Y、A、n、e、t、G 重复字母不会改变含义。农历和节气按手机当地公历日期查询香港天文台 1901–2100 年历表，超出范围无效。\n\n"
                 + "书写与刷新规则\n"
                 + "普通数字、中文、空格、冒号、斜线和连字符可直接输入。固定英文字母用单引号包住，如 'UTC'；两个单引号 '' 显示一个单引号。单引号必须成对。\n"
                 + "数字字段重复通常表示最少位数，较短时补零；不是截断位数。年份 yy、文字字段和上述模块扩展按各自规则显示。\n"
@@ -79,6 +81,7 @@ final class StatusBarClockFormatHelp {
         help.append("可复制示例\n示例时间：2026-09-23 14:05:09.123，使用本机语言和时区。\n");
         for(String pattern:new String[]{"HH:mm","HH:mm:ss","HH:mm:ss.SSS","aa h:mm",
                 "yyyy-MM-dd EEEE","MM/dd E","NNNN","Y'年' N'月'e","A'年' II'时'",
+                "n月J日I时","Y年NN月JJ日II时",
                 "HH'时'mm'分'","yyyy-MM-dd'T'HH:mm:ssXXX","'o''clock' HH:mm",
                 "S SS SSS","Z ZZZZ ZZZZZ","MMMMM LLLLL EEEEE"})appendExample(help,sample,pattern);
         for(int i=0;i<candidates.length;i++)if(supported[i])appendExample(help,sample,candidates[i][3]);

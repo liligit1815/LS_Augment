@@ -18,15 +18,30 @@ def method(marker):
 
 methods = '\n'.join(method(marker) for marker in (
     'void setSecondTicker(', 'boolean canRun()', 'void cancelScheduled()',
-    'void schedule()', '@Override public void run()'))
+    'void onClockEvent(', 'void deferRefresh()', 'void clearDeferredRefresh()',
+    'void refreshVisibleClock(', '@Override public void onGlobalLayout()',
+    '@Override public boolean onPreDraw()', 'void schedule()', '@Override public void run()'))
 harness = r'''
+import android.content.Intent;
+import java.util.*;
 public class TestClockSchedule {
- static int checks,renders;
+ static int checks,renders,refreshes;
  static void check(boolean value,String why){checks++;if(!value)throw new AssertionError(why);}
+ static class HookTelemetry{
+  static final List<String> events=new ArrayList<>();
+  static void event(String category,String code){check(category.equals("CLOCK"),"clock category");events.add(code);}
+ }
+ static class StatusBarGridHook{static int snapshots;static void reportClockPresentation(Clock clock){snapshots++;}}
  static class View {static final int VISIBLE=0;}
  static class Context {final android.os.PowerManager power=new android.os.PowerManager();
   <T> T getSystemService(Class<T> type){return type.cast(power);}}
  static class Clock {
+  final State owner;State draw;
+  Clock(State owner){this.owner=owner;}
+  Clock getViewTreeObserver(){return this;}boolean isAlive(){return true;}
+  void addOnPreDrawListener(State s){check(draw==null,"only one wake listener");draw=s;}
+  void removeOnPreDrawListener(State s){check(draw==s,"remove the current listener");draw=null;}
+  void preDraw(){if(draw!=null)check(draw.onPreDraw(),"never cancel native drawing");}
   boolean attached=true,shown=true;int visibility;final Context context=new Context();
   int delayed,frames,removed;long delay;Runnable pending;
   boolean isAttachedToWindow(){return attached;}boolean isShown(){return shown;}
@@ -41,9 +56,30 @@ public class TestClockSchedule {
   static int integer(Context c,String k,int fallback,int min,int max){return Math.max(min,Math.min(max,interval));}
  }
  static void renderClock(State s,boolean style){renders++;check(!style,"ticks do not reapply view geometry");s.setSecondTicker(true,s.milliseconds);}
- static class State implements Runnable {
-  final Clock clock=new Clock();boolean ticking,scheduled,milliseconds;
+ static void updateClock(Clock c,boolean nativeText){check(!nativeText,"refresh is not a native text update");refreshes++;
+  State s=c.owner;if(!s.nativeFallback)s.setSecondTicker(s.ticking,s.milliseconds);}
+ interface VisibilityObserver{void onGlobalLayout();boolean onPreDraw();}
+ static class State implements Runnable,VisibilityObserver {
+  final Clock clock=new Clock(this);boolean ticking,scheduled,milliseconds,listening=true,nativeFallback,refreshPending,wakePending,screenOff;
   /* METHODS */
+ }
+ static void wake(boolean seconds,boolean milliseconds,boolean drawOnly){
+  State s=new State();Clock c=s.clock;s.setSecondTicker(seconds,milliseconds);
+  HookTelemetry.events.clear();int before=refreshes,snapshots=StatusBarGridHook.snapshots;
+  s.onClockEvent(Intent.ACTION_SCREEN_OFF);check(!s.scheduled&&c.pending==null&&c.draw==null,"OFF cancels even before power state catches up");
+  c.shown=false;s.onGlobalLayout();s.onClockEvent(Intent.ACTION_TIME_CHANGED);
+  c.shown=true;s.onGlobalLayout();check(c.draw==null&&c.pending==null&&refreshes==before,"late layouts and time changes cannot rearm a sleeping clock");
+  if(drawOnly)c.visibility=8;else c.shown=false;
+  s.onClockEvent(Intent.ACTION_SCREEN_ON);s.onClockEvent(Intent.ACTION_SCREEN_ON);
+  for(int i=0;i<12;i++){s.onGlobalLayout();c.preDraw();}
+  check(refreshes==before&&c.pending==null&&c.draw!=null,"wait without ticking or forcing a hidden clock visible");
+  check(HookTelemetry.events.equals(drawOnly?List.of("wake_deferred"):List.of("wake_deferred","source_hidden")),"deduplicate hidden wake diagnostics");
+  c.visibility=0;c.shown=true;int posts=c.delayed+c.frames;
+  if(drawOnly)c.preDraw();else s.onGlobalLayout();
+  check(refreshes==before+1&&c.draw==null&&!s.refreshPending,"refresh once at the first visible layout or draw");
+  for(int i=0;i<120;i++){s.onGlobalLayout();c.preDraw();}
+  check(refreshes==before+1&&c.delayed+c.frames==posts+(seconds?1:0),"no recurring refresh for minutes, one successor for seconds");
+  check(StatusBarGridHook.snapshots==snapshots+1&&Collections.frequency(HookTelemetry.events,"visible_refresh")==1,"one snapshot and recovery event per wake");
  }
  public static void main(String[] args){
   State state=new State();state.setSecondTicker(true,true);
@@ -70,6 +106,18 @@ public class TestClockSchedule {
   check(state.clock.frames==3&&state.clock.delay<=250,"slower configured refresh still aligns to a frame");
   state.clock.pending=null;state.run();
   check(renders==before+1&&state.clock.pending!=null&&state.scheduled,"each rendered tick queues exactly one successor");
+  for(boolean drawOnly:new boolean[]{false,true}){wake(false,false,drawOnly);wake(true,false,drawOnly);wake(true,true,drawOnly);}
+  State awake=new State();HookTelemetry.events.clear();awake.onClockEvent(Intent.ACTION_SCREEN_ON);
+  check(HookTelemetry.events.equals(List.of("wake_refreshed"))&&awake.clock.draw==null,"normal wake is immediate");
+  awake.nativeFallback=true;awake.onClockEvent(Intent.ACTION_SCREEN_ON);
+  check(HookTelemetry.events.equals(List.of("wake_refreshed","native_fallback"))&&awake.clock.pending==null,"preserve native fallback");
+  awake.nativeFallback=false;awake.clock.shown=false;awake.onClockEvent(Intent.ACTION_SCREEN_ON);
+  awake.onClockEvent(Intent.ACTION_SCREEN_OFF);check(!awake.refreshPending&&!awake.wakePending&&awake.clock.draw==null,"OFF drops stale wake");
+  awake.clock.shown=true;awake.onClockEvent(Intent.ACTION_SCREEN_ON);awake.clock.shown=false;
+  HookTelemetry.events.clear();before=refreshes;awake.onClockEvent(Intent.ACTION_TIME_CHANGED);
+  awake.clock.shown=true;awake.clock.preDraw();check(refreshes==before+1&&HookTelemetry.events.isEmpty(),"deferred time change has no wake telemetry");
+  awake.clock.shown=false;awake.onGlobalLayout();awake.clock.shown=true;awake.onGlobalLayout();
+  check(refreshes==before+2&&awake.clock.draw==null,"visibility alone restores a minute clock");
   System.out.println("PASS clock scheduling lifecycle: "+checks+" checks");
  }
 }
@@ -80,8 +128,11 @@ with tempfile.TemporaryDirectory(prefix='duo-clock-scheduler-') as tmp:
     power = out / 'android/os/PowerManager.java'
     power.parent.mkdir(parents=True)
     power.write_text('package android.os;public class PowerManager{public boolean interactive=true;public boolean isInteractive(){return interactive;}}', encoding='utf-8')
+    intent = out / 'android/content/Intent.java'
+    intent.parent.mkdir(parents=True)
+    intent.write_text('package android.content;public class Intent{public static final String ACTION_SCREEN_OFF="off",ACTION_SCREEN_ON="on",ACTION_TIME_CHANGED="time";}', encoding='utf-8')
     test = out / 'TestClockSchedule.java'
     test.write_text(harness, encoding='utf-8')
     binary = lambda name: str(java_home / 'bin' / (name + ('.exe' if os.name == 'nt' else '')))
-    subprocess.run([binary('javac'), '-encoding', 'UTF-8', '-d', tmp, str(power), str(test)], check=True)
+    subprocess.run([binary('javac'), '-encoding', 'UTF-8', '-d', tmp, str(power), str(intent), str(test)], check=True)
     subprocess.run([binary('java'), '-cp', tmp, 'TestClockSchedule'], check=True)

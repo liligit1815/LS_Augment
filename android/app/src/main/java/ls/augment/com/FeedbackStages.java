@@ -4,11 +4,23 @@ import android.os.Process;
 import android.os.SystemClock;
 import java.util.ArrayDeque;
 
-/** Only the fixed phase names accepted by AppCrashDiagnostics enter this process-local window. */
+/** Process-local window for fixed application stages and rapid-fire recovery steps. */
 final class FeedbackStages {
     private record Entry(String phase, long wall, long elapsed) {}
     private static final ArrayDeque<Entry> recent = new ArrayDeque<>(32);
 
+    static void recordRapid(String code) {
+        if (code == null) return;
+        switch (code) {
+            case "rapid_action_click", "rapid_fuse_session_only", "rapid_fuse_diagnostic_only",
+                    "rapid_fuse_dialog", "rapid_fuse_cancel", "rapid_fuse_confirm",
+                    "rapid_fuse_save_failed", "rapid_fuse_save_ok", "rapid_fuse_reset_failed",
+                    "rapid_fuse_reset_ok", "rapid_fuse_retest", "rapid_fuse_retest_deferred",
+                    "rapid_preflight_fused", "rapid_preflight_save_failed" -> record(code);
+        }
+    }
+
+    // AppCrashDiagnostics.stage validates application stage names before recording.
     static synchronized void record(String phase) {
         Entry last = recent.peekLast();
         if (last != null && last.phase.equals(phase)) return;

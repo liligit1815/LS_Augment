@@ -17,7 +17,6 @@ import java.util.concurrent.*;
 import ls.augment.com.IslandVisualSpec;
 import ls.augment.com.step.IslandLyricsSource;
 import ls.augment.com.IslandSceneRegistry;
-import static ls.augment.com.hook.SystemUiAdapter.field;
 
 final class IslandMediaLyrics {
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -25,17 +24,23 @@ final class IslandMediaLyrics {
     private View card,panel;
     private TextView album, translation;
     private IslandLyricLabel compact, line;
-    private boolean highlight, scroll, secondary;
-    private LinearLayout block;
+    private boolean highlight, scroll, secondary, expanded;
+    private IslandLyricPanel block;
     private final View.OnAttachStateChangeListener attachments=new View.OnAttachStateChangeListener(){
-        public void onViewAttachedToWindow(View v){render();}
-        public void onViewDetachedFromWindow(View v){if(card!=null&&!card.isAttachedToWindow()&&!panel.isAttachedToWindow())main.removeCallbacks(tick);}
+        public void onViewAttachedToWindow(View v){
+            if (v == panel && block != null) panelVisibility(panel.isShown());
+            render();
+        }
+        public void onViewDetachedFromWindow(View v){
+            if (v == panel) panelVisibility(false);
+            if(card!=null&&!card.isAttachedToWindow()&&!panel.isAttachedToWindow())main.removeCallbacks(tick);
+        }
     };
     static void bindFullscreen(IslandMediaLyrics lyrics,Object manager,Object card,MediaController selected,int user){
         try{
             Object panel=card==null?null:SystemUiAdapter.call(card,"getPanelIsland");
             Object bound=SystemUiAdapter.field(panel,"mMediaController");
-            lyrics.bind(manager,card,panel,bound instanceof MediaController&&selected.getSessionToken().equals(((MediaController)bound).getSessionToken())?selected:null,user);
+            lyrics.bind(manager,card,panel,bound instanceof MediaController&&selected.getSessionToken().equals(((MediaController)bound).getSessionToken())?selected:null,user,true);
         }catch(Exception unavailable){lyrics.clear();}
     }
     private IslandCompactWidth width;
@@ -55,6 +60,9 @@ final class IslandMediaLyrics {
     private final Runnable tick=this::render;
 
     void bind(Object manager,Object small,Object large,MediaController controller,int userId){
+        bind(manager,small,large,controller,userId,false);
+    }
+    private void bind(Object manager,Object small,Object large,MediaController controller,int userId,boolean fullscreen){
         if(!(small instanceof View)||!(large instanceof View)||controller==null||userId<0){clear();return;}
         if(source!=null&&card==small&&panel==large&&user==userId&&source.getSessionToken().equals(controller.getSessionToken())){
             refreshSettings();return;
@@ -62,18 +70,17 @@ final class IslandMediaLyrics {
         clear();card=(View)small;panel=(View)large;source=controller;user=userId;
         try{
             card.addOnAttachStateChangeListener(attachments);panel.addOnAttachStateChangeListener(attachments);
-            Object header=field(panel,"mDisplayContainer");
-            if(!(header instanceof LinearLayout)){Object heading=field(panel,"mDisplayTitle");if(heading instanceof TextView)header=((TextView)heading).getParent();}
-            if(header instanceof LinearLayout&&((LinearLayout)header).getOrientation()==LinearLayout.VERTICAL){
-                LinearLayout labels=(LinearLayout)header;album=label(labels,new TextView(labels.getContext()),11,IslandVisualSpec.SECONDARY);
-                LinearLayout target=labels;
-                if(panel instanceof FrameLayout&&IslandMediaLayout.supportsLyrics(panel)){
-                    block=new LinearLayout(panel.getContext());block.setOrientation(LinearLayout.VERTICAL);
-                    block.setTag("duo_media_lyrics");block.setVisibility(View.GONE);
-                    ((FrameLayout)panel).addView(block,new FrameLayout.LayoutParams(-1,-2));target=block;
+            block = IslandLyricPanel.attach(panel, fullscreen, this::panelVisibility);
+            expanded = block != null && panel.isShown();
+            if (block != null && block.mode != IslandLyricPanel.Mode.COMPACT_ONLY) {
+                album = label(block, new TextView(block.getContext()), 11, IslandVisualSpec.SECONDARY);
+                line = label(block, new IslandLyricLabel(block.getContext()), IslandVisualSpec.TITLE, IslandVisualSpec.PRIMARY);
+                if (block.mode == IslandLyricPanel.Mode.ORDINARY) {
+                    album.setSingleLine(true);
+                    line.setSingleLine(true);
+                } else {
+                    translation = label(block, new TextView(block.getContext()), IslandVisualSpec.DETAIL, IslandVisualSpec.SECONDARY);
                 }
-                line=label(target,new IslandLyricLabel(target.getContext()),16,IslandVisualSpec.PRIMARY);
-                translation=label(target,new TextView(target.getContext()),12,IslandVisualSpec.SECONDARY);
             }
             if(card instanceof FrameLayout){
                 try{width=new IslandCompactWidth(card.getContext(),manager,card);}catch(Exception unverified){width=null;}
@@ -94,7 +101,11 @@ final class IslandMediaLyrics {
             source.registerCallback(callback,main);
             FeatureSettings.watchIslandLyrics(settingsChanged);
             readDisplaySettings();sample(source.getPlaybackState());update();
-        }catch(RuntimeException unavailable){clear();FeatureRuntimeLog.state("ISLAND_LYRICS","native","view_or_session_unavailable");}
+        }catch(RuntimeException unavailable){
+            clear();
+            HookTelemetry.event("LYRICS", "bind_failed");
+            FeatureRuntimeLog.state("ISLAND_LYRICS","native","view_or_session_unavailable");
+        }
     }
     private int setting(){return FeatureSettings.integer(card.getContext(),IslandSceneRegistry.LYRIC_SOURCE,0,0,5);}
     private int dp(int n){return Native12IslandStyle.dp(card.getContext(),n);}
@@ -226,6 +237,14 @@ final class IslandMediaLyrics {
         });
     }
 
+    private void panelVisibility(boolean shown) {
+        if (expanded == shown) return;
+        expanded = shown;
+        // Keep compact width stable during the native open/close animation.
+        if (compact != null && compact.length() > 0)
+            compact.setVisibility(shown ? View.INVISIBLE : View.VISIBLE);
+    }
+
     private void render() {
         main.removeCallbacks(tick);
         if (source == null) return;
@@ -234,30 +253,35 @@ final class IslandMediaLyrics {
         IslandLyricTimeline timeline = resolved.isEmpty() ? embedded : resolved;
         IslandLyricTimeline.Line cue = position < 0 ? null : timeline.at(position);
         String words = cue == null ? "" : cue.text();
-        assign(album, track == null ? "" : track.album);
+        boolean single = block != null && block.mode == IslandLyricPanel.Mode.ORDINARY;
+        assign(album, track == null || (single && !words.isEmpty()) ? "" : track.album);
         assign(line, words);
         String second = cue == null ? "" : cue.translation();
-        boolean supplement = secondary && block != null && cue != null && second.isEmpty();
+        boolean supplement = secondary && block != null && block.mode == IslandLyricPanel.Mode.FULLSCREEN
+                && cue != null && second.isEmpty();
         if (supplement)
             second = cue.romanization().isEmpty() ? timeline.followingText(cue) : cue.romanization();
         if (translation != null && translation.getMaxLines() != (supplement ? 1 : 3))
             translation.setMaxLines(supplement ? 1 : 3);
         assign(translation, second);
-        if (block != null) block.setVisibility(words.isEmpty() ? View.GONE : View.VISIBLE);
         String shortText = words.isEmpty() && track != null ? track.name : words;
-        if(compact!=null&&(!TextUtils.equals(compact.getText(),shortText)||compact.getVisibility()!=(shortText.isEmpty()?View.GONE:View.VISIBLE))){
-            if(width!=null)try{if(shortText.isEmpty())width.restore();else width.apply(compact.getPaint().measureText(shortText)+dp(15),true);}
-            catch(Exception unavailable){width.restore();width=null;}
-            assign(compact,shortText);
+        if (compact != null) {
+            if (!TextUtils.equals(compact.getText(), shortText)) {
+                if(width!=null)try{if(shortText.isEmpty())width.restore();else width.apply(compact.getPaint().measureText(shortText)+dp(15),true);}
+                catch(Exception unavailable){width.restore();width=null;}
+                compact.setText(shortText);
+            }
+            int visible = shortText.isEmpty() ? View.GONE : expanded ? View.INVISIBLE : View.VISIBLE;
+            if (compact.getVisibility() != visible) compact.setVisibility(visible);
         }
-        boolean compactVisible = compact != null && compact.visibleToUser();
-        boolean lineVisible = line != null && line.visibleToUser();
+        boolean compactVisible = !expanded && compact != null && compact.visibleToUser();
+        boolean lineVisible = expanded && line != null && line.visibleToUser();
         boolean showWord = highlight && cue != null && (compactVisible || lineVisible);
         IslandLyricTimeline.Word word = showWord ? cue.wordAt(position) : null;
         if (line != null) line.highlight(lineVisible ? word : null);
         if (compact != null) {
             compact.highlight(compactVisible ? word : null);
-            compact.marquee(scroll && cue != null && clock.advancing());
+            compact.marquee(!expanded && scroll && cue != null && clock.advancing());
         }
         if (!timeline.isEmpty() && (card.isAttachedToWindow() || panel.isAttachedToWindow())) {
             long boundary = timeline.nextBoundary(position);
@@ -278,11 +302,14 @@ final class IslandMediaLyrics {
         if(source!=null&&callback!=null)try{source.unregisterCallback(callback);}catch(RuntimeException ignored){}
         callback=null;
         if(card!=null)card.removeOnAttachStateChangeListener(attachments);if(panel!=null)panel.removeOnAttachStateChangeListener(attachments);
-        if(block!=null&&block.getParent() instanceof ViewGroup)((ViewGroup)block.getParent()).removeView(block);block=null;
+        if (compact != null) compact.visibilityChanged = null;
+        if (line != null) line.visibilityChanged = null;
+        if (block != null) block.release();
+        block = null;
         if(width!=null)width.restore();width=null;
         for(TextView text:new TextView[]{compact,album,line,translation})if(text!=null&&text.getParent() instanceof ViewGroup)((ViewGroup)text.getParent()).removeView(text);
         compact=line=null;album=translation=null;source=null;card=panel=null;embedded=IslandLyricTimeline.EMPTY;track=null;
         clock=IslandLyricClock.UNKNOWN;payload=rejectedPayload="";
-        highlight=scroll=secondary=false;
+        highlight=scroll=secondary=expanded=false;
     }
 }

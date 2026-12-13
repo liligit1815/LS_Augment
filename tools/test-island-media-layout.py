@@ -9,7 +9,9 @@ files={
 'android/content/res/Resources.java':'package android.content.res;public class Resources{public android.util.DisplayMetrics getDisplayMetrics(){return new android.util.DisplayMetrics();}}',
 'android/view/Gravity.java':'package android.view;public class Gravity{public static final int TOP=48,START=8388611,END=8388613,CENTER_HORIZONTAL=1;}',
 'android/view/View.java':'''package android.view;public class View{
- public static final int VISIBLE=0;public int getVisibility(){return VISIBLE;}public View findViewWithTag(Object tag){return null;}
+ public static final int VISIBLE=0;public int getVisibility(){return VISIBLE;}public View lyric;
+ public View findViewWithTag(Object tag){return "duo_media_lyrics".equals(tag)?lyric:null;}
+ public float alpha;public void setAlpha(float a){alpha=a;}
  public ViewGroup parent;public ViewGroup.LayoutParams params=new ViewGroup.LayoutParams(-1,-1);public int width=336,mw,mh,l,t,r,b;
  public Object listener=new Object();public static int requests;public ViewGroup getParent(){return parent;}
  public android.content.Context getContext(){return new android.content.Context();}public android.content.res.Resources getResources(){return new android.content.res.Resources();}
@@ -63,7 +65,13 @@ public class TestMediaLayout{
   for(int width:new int[]{240,320,336,360})for(int fontHeight:new int[]{20,26,40,60}){
    Panel p=new Child();p.width=width;p.mDisplayTitle.lineHeight=fontHeight;p.mDisplayText.lineHeight=fontHeight;p.mElapsedTime.lineHeight=fontHeight;
    Object click=p.mPanelPlayPause.listener,seek=p.mProgressSeekBar.listener,art=p.mDisplayFirstImage.artwork;
+   TextView lyric=new TextView();lyric.lineHeight=fontHeight*2;p.lyric=lyric;
+   p.addView(lyric,new FrameLayout.LayoutParams(-1,-2));
+   check(IslandMediaLayout.supportsLyrics(p),"fresh complete panel supports dedicated lyrics");
    IslandMediaLayout layout=new IslandMediaLayout();int before=resizes;layout.apply(p,()->resizes++);
+   check(lyric.alpha==0 && IslandMediaLayout.supportsLyrics(p),"wait for layout and allow a session rebind after moving timestamps");
+   check(top(lyric)>=fontHeight*2+8 && top(p.mSeekBarGroup)>=top(lyric)+lyric.lineHeight,
+         "reserve full lyric block height above seek target");
    check(resizes==before+1,"first measured layout synchronizes backdrop");
    check(top(p.mSeekBarGroup)>=fontHeight*2+12,"track below large heading");
    check(top(p.mElapsedTime)>=top(p.mSeekBarGroup)+44,"timestamps below full-width seek target");
@@ -72,13 +80,25 @@ public class TestMediaLayout{
    check(p.mElapsedTime.getParent()==p&&p.mTotalTime.getParent()==p,"actual time views reused");
    check(p.mPanelPlayPause.listener==click&&p.mProgressSeekBar.listener==seek&&p.mDisplayFirstImage.artwork==art,"listeners and artwork unchanged");
    int height=p.getLayoutParams().height;layout.apply(p,()->resizes++);check(resizes==before+1&&p.getLayoutParams().height==height,"repeated draw does not request resize loop");
-   layout.clear();check(p.getLayoutParams().height==-1&&p.getPaddingTop()==13&&p.mDisplayTitle.getMaxWidth()==202,"native geometry restored");
+   check(lyric.alpha==1,"dedicated rows exposed after geometry stabilizes");
+   int lyricHeight=p.getLayoutParams().height;
+   lyric.lineHeight=0;layout.apply(p,()->resizes++);
+   check(lyric.alpha==0 && p.getLayoutParams().height<lyricHeight,"empty cue does not reserve a blank row");
+   lyric.lineHeight=fontHeight;layout.apply(p,()->resizes++);layout.apply(p,()->resizes++);
+   check(lyric.alpha==1,"lyrics reappear after empty cue");
+   p.width=120;layout.apply(p,()->resizes++);
+   check(lyric.alpha==0,"narrow panel cannot expose unpositioned rows");
+   p.width=width;layout.apply(p,()->resizes++);layout.apply(p,()->resizes++);
+   layout.clear();check(p.getLayoutParams().height==-1&&p.getPaddingTop()==13&&p.mDisplayTitle.getMaxWidth()==202&&lyric.alpha==0,"native geometry restored");
    check(p.mSeekBarGroup.children.get(0)==p.mElapsedTime&&p.mSeekBarGroup.children.get(1)==p.mProgressSeekBar&&p.mSeekBarGroup.children.get(2)==p.mTotalTime,"original time parents/order restored");
    check(p.mProgressSeekBar.getLayoutParams().height==30,"original seek dimensions restored");
   }
   Panel missing=new Panel();missing.mPanelCast=null;int before=resizes;new IslandMediaLayout().apply(missing,()->resizes++);
   check(resizes==before&&missing.getPaddingTop()==13&&missing.mElapsedTime.getParent()==missing.mSeekBarGroup,"missing control keeps native layout");
   Panel wrong=new Panel();wrong.mSeekBarGroup.orientation=LinearLayout.VERTICAL;new IslandMediaLayout().apply(wrong,()->resizes++);check(resizes==before,"incompatible seek group rejected");
+  check(!IslandMediaLayout.supportsLyrics(wrong)&&!IslandMediaLayout.supportsLyrics(missing),"no lyric injection without verified structure");
+  Panel unweighted=new Panel();((LinearLayout.LayoutParams)unweighted.mProgressSeekBar.getLayoutParams()).weight=0;
+  check(!IslandMediaLayout.supportsLyrics(unweighted),"reject controls without a weighted seek bar");
   Panel detached=new Panel();FrameLayout host=new FrameLayout();host.addView(detached,new FrameLayout.LayoutParams(-1,-1));IslandMediaLayout l=new IslandMediaLayout();l.apply(detached,()->{});host.removeView(detached);l.clear();check(detached.getParent()==null,"clearing must not reattach a dismissed native panel");
   System.out.println("PASS native media layout adapter: "+checks+" checks; rendering remains device-pending");
  }

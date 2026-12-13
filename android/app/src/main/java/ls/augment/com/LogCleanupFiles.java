@@ -7,7 +7,7 @@ import java.util.Set;
 /** Explicit log allowlist. Never traverses a link or touches configuration/resources. */
 final class LogCleanupFiles {
     static final Set<String> LOGS=Set.of("ls_augment.log","startup-diagnostics.log","app-crash.log",
-            "atomic-workbench.log","detail-AI.log","detail-SHOULDER.log","detail-LIFTARC.log",
+            "atomic-workbench.log","detail-AI.log","detail-SHOULDER.log","detail-LIFTARC.log","detail-FEEDBACK.log",
             "detail-SHOULDER_SWITCH.log","detail-ATOMIC_WORKBENCH.log","last-diagnostic-export.txt");
     static long clear(File files,File cache,File deviceFiles)throws IOException {
         long bytes=0;

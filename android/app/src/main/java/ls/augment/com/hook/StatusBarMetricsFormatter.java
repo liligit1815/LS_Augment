@@ -6,6 +6,23 @@ import java.util.Locale;
 public final class StatusBarMetricsFormatter {
     private StatusBarMetricsFormatter() { }
 
+    /** Align to the next wall-clock boundary, skipping elapsed ticks after slow I/O. */
+    static long nextDelay(long nowMillis, int seconds) {
+        long interval = seconds >= 1 && seconds <= 5 ? seconds * 1000L : 1000L;
+        return interval - Math.floorMod(nowMillis, interval);
+    }
+
+    /** Only decorate an available value. Prefixes are independent of the unit setting. */
+    public static String withUnit(String kind, String number, boolean hideUnits) {
+        if (hideUnits || "—".equals(number)) return number;
+        return number + switch (kind) {
+            case "cpu", "gpu", "battery_temp" -> "°C";
+            case "current" -> "mA";
+            case "power" -> "W";
+            default -> "";
+        };
+    }
+
     /** Fixed decimal precision shared by telemetry and the editor preview. */
     public static String number(double value, int decimals) {
         if (!Double.isFinite(value)) return "—";

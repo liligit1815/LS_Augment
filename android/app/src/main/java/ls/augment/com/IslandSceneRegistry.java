@@ -103,7 +103,8 @@ public final class IslandSceneRegistry {
         for(Scene scene:SCENES)keys.add(scene.key);
         keys.addAll(APPEARANCE);
         Collections.addAll(keys,LYRIC_INFO,LYRIC_HIGHLIGHT,LYRIC_SCROLL,LYRIC_SECONDARY,SystemUiOptions.PREFIX+"island_face_theme",LYRIC_SOURCE,IslandChargeConfig.LEFT,IslandChargeConfig.RIGHT,IslandChargeConfig.DURATION,IslandChargeConfig.SECONDS,SystemUiOptions.ISLAND_FIRST_EXPAND,IslandNoticeRules.KEY,IslandEnvironmentRules.KEY,IslandNoticeBlacklist.KEY,IslandDownloadConfig.CHANNELS,IslandOngoingConfig.CHANNELS,IslandCountConfig.CHANNELS,IslandToastRules.KEY,
-                SystemUiOptions.PREFIX+"island_notice_seconds");
+                IslandContentRules.KEY,IslandTemplateRules.KEY,IslandGestureConfig.EXPANDED,
+                IslandGestureConfig.COMPACT,IslandGestureConfig.PROTECT,SystemUiOptions.PREFIX+"island_notice_seconds");
         return keys.toArray(new String[0]);
     }
     /** Recognized only for legacy data cleanup/import; never registered as active settings. */

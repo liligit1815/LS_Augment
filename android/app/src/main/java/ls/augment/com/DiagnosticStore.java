@@ -71,6 +71,24 @@ final class DiagnosticStore {
                 phase="event_decode";
                 if(batch!=null)batch.nextEvent=i;
                 JSONObject event=events.getJSONObject(i);String feature=event.optString("feature");
+                if(FeedbackEvents.FEATURE.equals(feature)){
+                    String value=event.optString("value");
+                    if(!FeedbackEvents.valid(value,cutoff,System.currentTimeMillis()))continue;
+                    String version=snapshot.optString("moduleVersion");
+                    String build=version.matches("[0-9.]+-alpha[0-9]+-test[0-9]{1,9}")
+                            ?version.substring(version.lastIndexOf("test")+4):"unknown";
+                    File file=new File(context.getFilesDir(),FeedbackEvents.FILE);
+                    phase="detail_append";
+                    try{
+                        BoundedLog.append(file,value+" "+build,FeedbackEvents.MAX_BYTES,FeedbackEvents.MAX_BYTES/2);
+                    }catch(IOException error){
+                        String type=error.getClass().getSimpleName();
+                        if(batch!=null)batch.terminalError=type;
+                        return appendUnconfirmed(result,type);
+                    }
+                    if(batch!=null)batch.nextEvent=i+1;
+                    continue;
+                }
                 if(AtomicWorkbenchLogPolicy.FEATURE.equals(feature)){
                     String level=event.optString("level");
                     if(!AtomicWorkbenchLogPolicy.runtime(feature,level))continue;

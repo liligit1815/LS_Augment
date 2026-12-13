@@ -16,12 +16,12 @@ import static ls.augment.com.hook.SystemUiAdapter.field;
 /** Rearranges verified native media views; their controllers, listeners and artwork stay native. */
 final class IslandMediaLayout {
     private final Map<View,Saved> saved=new IdentityHashMap<>();
-    private View owner;
+    private View owner, placedLyrics;
     private boolean changed;
     private static final String[] DIRECT={"mDisplayImageContainer","mDisplayContainer","mSeekBarGroup","mControlGroup","mPanelFavorite","mPanelCast","mMediaContainer","mMusicWaveView"};
     private static View view(Object owner,String name){Object value=field(owner,name);return value instanceof View?(View)value:null;}
-    private static boolean compatible(View panel){
-        if(!(panel instanceof FrameLayout)||panel.getLayoutParams()==null)return false;
+    private static boolean compatible(View panel,boolean binding){
+        if(!(panel instanceof FrameLayout)||(!binding&&panel.getLayoutParams()==null))return false;
         for(String name:DIRECT){View child=view(panel,name);if(child==null||child.getParent()!=panel||!(child.getLayoutParams() instanceof FrameLayout.LayoutParams))return false;}
         for(String name:new String[]{"mDisplayTitle","mDisplayText","mElapsedTime","mTotalTime"})if(!(view(panel,name) instanceof TextView))return false;
         for(String name:new String[]{"mPanelPrev","mPanelPlayPause","mPanelNext","mDisplayFirstImage","mDisplaySecondImage"})if(!(view(panel,name) instanceof ImageView)||view(panel,name).getLayoutParams()==null)return false;
@@ -29,21 +29,21 @@ final class IslandMediaLayout {
         if(!(seek instanceof android.widget.SeekBar)||!(group instanceof LinearLayout)||!(labels instanceof LinearLayout))return false;
         if(((LinearLayout)group).getOrientation()!=LinearLayout.HORIZONTAL||((LinearLayout)labels).getOrientation()!=LinearLayout.VERTICAL)return false;
         if(seek.getParent()!=group||!(seek.getLayoutParams() instanceof LinearLayout.LayoutParams)||((LinearLayout.LayoutParams)seek.getLayoutParams()).weight<=0)return false;
-        return view(panel,"mElapsedTime").getParent()==group&&view(panel,"mTotalTime").getParent()==group
+        // A session may be rebound after apply() has moved both native time labels.
+        Object times = view(panel,"mElapsedTime").getParent();
+        return (times==group||binding&&times==panel)&&view(panel,"mTotalTime").getParent()==times
                 &&view(panel,"mDisplayTitle").getParent()==labels&&view(panel,"mDisplayText").getParent()==labels;
     }
     static boolean supportsLyrics(View panel){
-        return panel instanceof FrameLayout&&view(panel,"mSeekBarGroup") instanceof LinearLayout
-                &&view(panel,"mElapsedTime") instanceof TextView&&view(panel,"mPanelCast") instanceof ImageView
-                &&view(panel,"mDisplayContainer") instanceof LinearLayout;
+        return compatible(panel,true);
     }
     void apply(View panel,Runnable resized){
-        if(owner!=panel){clear();if(!compatible(panel)){
+        if(owner!=panel){clear();if(!compatible(panel,false)){
             FeatureRuntimeLog.state("ISLAND_MEDIA_LAYOUT","native","frame_groups_or_controls_missing");return;
         }owner=panel;}
         int width=panel.getWidth();if(width<=0)width=panel.getMeasuredWidth();
         int padding=dp(panel,IslandVisualSpec.PANEL_PADDING),content=width-2*padding;
-        if(content<dp(panel,144))return;
+        if(content<dp(panel,144)){expose(null);return;}
         changed=false;remember(panel);padding(panel,padding,padding,padding,padding);
         int icon=dp(panel,IslandVisualSpec.PANEL_ICON),gap=dp(panel,12),wave=dp(panel,28);
         frame(view(panel,"mDisplayImageContainer"),icon,icon,Gravity.TOP|Gravity.START,0,0,0);
@@ -70,13 +70,15 @@ final class IslandMediaLayout {
         }
         int headerHeight=Math.max(icon,labels.getMeasuredHeight());
         View lyric=panel.findViewWithTag("duo_media_lyrics");
-        if(lyric!=null&&lyric.getParent()==panel&&lyric.getVisibility()==View.VISIBLE){
+        if(lyric!=null&&lyric.getParent()==panel&&lyric.getVisibility()==View.VISIBLE
+                &&lyric.getLayoutParams() instanceof FrameLayout.LayoutParams position){
             lyric.measure(View.MeasureSpec.makeMeasureSpec(content,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
-            int lyricTop=headerHeight+dp(panel,8);
-            FrameLayout.LayoutParams position=(FrameLayout.LayoutParams)lyric.getLayoutParams();
-            if(position.topMargin!=lyricTop||position.width!=content){position.topMargin=lyricTop;position.width=content;lyric.setLayoutParams(position);changed=true;}
-            headerHeight=lyricTop+lyric.getMeasuredHeight();
-        }
+            if (lyric.getMeasuredHeight() > 0) {
+                int lyricTop=headerHeight+dp(panel,8);
+                if(position.topMargin!=lyricTop||position.width!=content){position.topMargin=lyricTop;position.width=content;lyric.setLayoutParams(position);changed=true;}
+                headerHeight=lyricTop+lyric.getMeasuredHeight();
+            } else lyric = null;
+        } else lyric = null;
         IslandMediaGeometry g=new IslandMediaGeometry(content,headerHeight,timeHeight,panel.getResources().getDisplayMetrics().density);
         frame(view(panel,"mSeekBarGroup"),content,dp(panel,44),Gravity.TOP|Gravity.START,0,g.seekTop,0);
         View seek=view(panel,"mProgressSeekBar");size(seek,0,dp(panel,44));
@@ -94,6 +96,8 @@ final class IslandMediaLayout {
         frame(view(panel,"mMediaContainer"),wave,dp(panel,20),Gravity.TOP|Gravity.END,0,dp(panel,4),0);
         frame(view(panel,"mMusicWaveView"),dp(panel,20),dp(panel,20),Gravity.TOP|Gravity.END,0,dp(panel,4),0);
         size(panel,panel.getLayoutParams().width,g.height);
+        // Geometry mutations take effect in a subsequent layout pass.
+        expose(changed ? null : lyric);
         if(changed){panel.requestLayout();panel.post(()->{if(owner==panel)resized.run();});}
     }
     private static int dp(View view,int value){return Native12IslandStyle.dp(view.getContext(),value);}
@@ -108,7 +112,13 @@ final class IslandMediaLayout {
         p.width=width;p.height=height;p.gravity=gravity;p.setMarginStart(start);p.setMarginEnd(end);p.topMargin=top;p.bottomMargin=0;
         view.setLayoutParams(p);changed=true;
     }
-    void clear(){for(Map.Entry<View,Saved> entry:saved.entrySet())entry.getValue().restore(entry.getKey());saved.clear();owner=null;}
+    private void expose(View next) {
+        if (placedLyrics == next) return;
+        if (placedLyrics != null) placedLyrics.setAlpha(0f);
+        placedLyrics = next;
+        if (next != null) next.setAlpha(1f);
+    }
+    void clear(){expose(null);for(Map.Entry<View,Saved> entry:saved.entrySet())entry.getValue().restore(entry.getKey());saved.clear();owner=null;}
     private static final class Saved{
         final ViewGroup.LayoutParams params;final int width,height,left,top,right,bottom,maxWidth;
         final ViewGroup parent;final int index;

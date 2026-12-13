@@ -47,20 +47,30 @@ final class ChineseCalendarText {
     // HKO stem/branch table: the first lunar month of a 甲/己 year is 丙寅.
     String monthGanzhi() {
         int stem = (Math.floorMod(year - 4, 5) * 2 + month + 1) % 10;
-        return STEMS[stem] + BRANCHES[(month + 1) % 12];
+        return STEMS[stem] + monthBranch();
     }
+    String monthBranch() { return BRANCHES[(month + 1) % 12]; }
     String monthName() { return (leap ? "闰" : "") + MONTH_NAMES[month]; }
     String dayName() { return DAY_NAMES[day]; }
     String dateName() { return monthName() + "月" + dayName(); }
 
+    // HKO 2026-09-08 is 乙酉, index 21 from 甲子. Count local calendar days,
+    // including across DST changes, using the shifted date of this clock line.
+    private static int dayCycle(Calendar civil) {
+        long day = LocalDate.of(civil.get(Calendar.YEAR), civil.get(Calendar.MONTH) + 1,
+                civil.get(Calendar.DAY_OF_MONTH)).toEpochDay();
+        return Math.floorMod(day - LocalDate.of(2026, 9, 8).toEpochDay() + 21, 60);
+    }
+
+    static String dayGanzhi(Calendar civil, boolean withStem) {
+        int cycle = dayCycle(civil);
+        return (withStem ? STEMS[cycle % 10] : "") + BRANCHES[cycle % 12];
+    }
+
     static String hourName(Calendar civil, boolean ganzhi) {
         int branch = (civil.get(Calendar.HOUR_OF_DAY) + 1) / 2 % 12;
         if (!ganzhi) return BRANCHES[branch];
-        // HKO 2026 September almanac identifies September 8 as 乙酉 (day stem 乙).
-        // The clock follows its displayed civil date, changing the day at midnight.
-        long day = LocalDate.of(civil.get(Calendar.YEAR), civil.get(Calendar.MONTH) + 1,
-                civil.get(Calendar.DAY_OF_MONTH)).toEpochDay();
-        int dayStem = (int) Math.floorMod(day - LocalDate.of(2026, 9, 8).toEpochDay() + 1, 10);
+        int dayStem = dayCycle(civil) % 10;
         return STEMS[(dayStem * 2 + branch) % 10] + BRANCHES[branch];
     }
 

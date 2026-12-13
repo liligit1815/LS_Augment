@@ -165,6 +165,7 @@ final class DiagnosticExport {
                 (command,timeout,limit)->RootShell.run(command,null,timeout,limit)),ai,shoulder);
         if(shoulder)file(out,context,"SHOULDER_DETAIL","detail-SHOULDER.log",512*1024,"SHOULDER");
         if(ai)file(out,context,"AI_DETAIL","detail-AI.log",512*1024,"AI");
+        file(out,context,"FEEDBACK_STATE_CODES","detail-FEEDBACK.log",64*1024,"FEEDBACK");
         {
             appendLogcat(out,"LOGCAT module tags",DiagnosticLogcat.module(start,ai,shoulder,historyCutoff,
                     (command,timeout,limit)->RootShell.run(command,null,timeout,limit)),ai,shoulder);

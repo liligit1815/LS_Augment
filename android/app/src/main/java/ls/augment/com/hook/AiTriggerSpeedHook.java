@@ -95,6 +95,8 @@ final class AiTriggerSpeedHook {
     private static volatile long lastConfigRead;
     private static final AtomicLong TRACE_SEQUENCE = new AtomicLong();
     private static final ThreadLocal<SceneFrame> LAST_SCENE_FRAME = new ThreadLocal<>();
+    // The crop and threshold optimizations are safe only inside a verified recognition call.
+    private static final ThreadLocal<Object> VALIDATING_SCENE = new ThreadLocal<>();
     /** Template Mats are stable for a policy lifetime; retain their decoded pixels by identity. */
     private static final Map<Object, TemplateSnapshot> TEMPLATE_CACHE = new WeakHashMap<>();
     private static final Map<Object, FrameRecognition> FRAME_CACHE = new WeakHashMap<>();
@@ -184,11 +186,8 @@ final class AiTriggerSpeedHook {
             try {
                 // The vendor clamps every policy interval to a hard-coded
                 // 2000 ms in triggerStart() (Math.max(2000, interval)).
-                // Reschedule only the policies that actually started in this
-                // invocation, after the vendor has queued its original message.
-                // This avoids touching unrelated Handler messages and also
-                // avoids continuously postponing the timeout while a policy is
-                // already marked as running.
+                // Repair a missing reset only for policies started in this call.
+                // Never replace an already scheduled reset.
                 Class<?> policy = Class.forName(POLICY_MANAGER, false, classLoader);
                 Method triggerStart = findMethod(policy, "triggerStart", void.class,
                         List.class);
@@ -271,7 +270,7 @@ final class AiTriggerSpeedHook {
                     module.logFeatureInfo("AI_GAMELAB_MATCH_THRESHOLD_MISSING "
                             + GAME_LAB_BASE_SCENE);
                 }
-                Method crop = findGameLabCropMethod(baseScene);
+                Method crop = findGameLabCropMethod(commonScene);
                 if (crop != null) {
                     crop.setAccessible(true);
                     HookHandle handle = module.prepareFeatureHook(
@@ -286,18 +285,21 @@ final class AiTriggerSpeedHook {
                             + GAME_LAB_BASE_SCENE);
                 }
                 Method recognize = findGameLabTemplateRecognizeMethod(commonScene);
-                if (recognize != null) {
+                if (recognize != null && crop != null) {
+                    TemplateRoute route = new TemplateRoute(commonScene, crop);
                     recognize.setAccessible(true);
                     HookHandle handle = module.prepareFeatureHook(
                             recognize, "ai.gamelab.template.verify", true)
-                            .intercept(chain -> interceptGameLabTemplateRecognize(module, chain));
+                            .intercept(chain -> interceptGameLabTemplateRecognize(module, chain, route));
                     module.registerFeatureHook(handle);
                     installed++;
                     module.logFeatureInfo("AI_GAMELAB_TEMPLATE_VERIFY_INSTALLED "
                             + recognize.toGenericString());
                 } else {
+                    HookTelemetry.event("AI", "template_unsupported");
                     module.logFeatureInfo("AI_GAMELAB_TEMPLATE_VERIFY_MISSING "
-                            + GAME_LAB_COMMON_SCENE);
+                            + GAME_LAB_COMMON_SCENE + " recognize=" + (recognize != null)
+                            + " crop=" + (crop != null));
                 }
                 Method colorRecognize = findGameLabColorRecognizeMethod(commonScene);
                 if (colorRecognize != null) {
@@ -314,6 +316,7 @@ final class AiTriggerSpeedHook {
                             + GAME_LAB_COMMON_SCENE);
                 }
             } catch (Throwable error) {
+                HookTelemetry.event("AI", "template_unsupported");
                 module.logFeatureError("AI_GAMELAB_TEMPLATE_VERIFY_FAILED", error);
             }
         }
@@ -446,27 +449,26 @@ final class AiTriggerSpeedHook {
     private static Object interceptDispatch(AugmentModule module, Chain chain,
             String packageName) throws Throwable {
         Config config = config(module, chain.getThisObject());
-        if (!config.enabled || !config.diagnostics) return chain.proceed();
+        if (!config.enabled) return chain.proceed();
         Object owner = chain.getThisObject();
+        if (!PLUGIN_PACKAGE.equals(packageName) || owner == null
+                || !CLICK_HANDLER.equals(owner.getClass().getName())) return chain.proceed();
         Message message = chain.getArg(0) instanceof Message
                 ? (Message) chain.getArg(0) : null;
         int what = message == null ? Integer.MIN_VALUE : message.what;
-        if (!PLUGIN_PACKAGE.equals(packageName)
-                || owner == null
-                || !CLICK_HANDLER.equals(owner.getClass().getName())
-                || !isTouchMessage(what)) {
-            return chain.proceed();
-        }
+        if (!isTouchMessage(what)) return chain.proceed();
 
-        traceStage("TOUCH_DISPATCH_BEGIN what=" + what
+        if (config.diagnostics) traceStage("TOUCH_DISPATCH_BEGIN what=" + what
                 + " arg1=" + (message == null ? "-" : message.arg1)
                 + " arg2=" + (message == null ? "-" : message.arg2));
         try {
             Object result = chain.proceed();
-            traceStage("TOUCH_DISPATCH_END what=" + what);
+            HookTelemetry.event("AI", "touch_dispatched");
+            if (config.diagnostics) traceStage("TOUCH_DISPATCH_END what=" + what);
             return result;
         } catch (Throwable error) {
-            traceStage("TOUCH_DISPATCH_ERROR what=" + what
+            HookTelemetry.event("AI", "touch_failed");
+            if (config.diagnostics) traceStage("TOUCH_DISPATCH_ERROR what=" + what
                     + " error=" + error.getClass().getName()
                     + ":" + traceError(error));
             throw error;
@@ -530,16 +532,22 @@ final class AiTriggerSpeedHook {
                 delay, config.templateScanMs, MIN_TEMPLATE_SCAN_MS);
         traceStage("GAMELAB_SCAN_POST originalDelay=" + delay + " scheduledDelay=" + target
                 + " runnable=" + callback.getClass().getName());
-        hit(module, GAME_LAB_PACKAGE + "|scan_post|" + delay + "->" + target);
-        return chain.proceed(new Object[]{callback, Long.valueOf(target)});
+        Object result = chain.proceed(new Object[]{callback, Long.valueOf(target)});
+        if (Boolean.TRUE.equals(result)) {
+            hit(module, GAME_LAB_PACKAGE + "|scan_post|" + delay + "->" + target);
+            HookTelemetry.event("AI", "scan_queued");
+        } else {
+            HookTelemetry.event("AI", "scan_rejected");
+            traceStage("GAMELAB_SCAN_POST_REJECTED");
+        }
+        return result;
     }
 
     /**
      * GameLab's 王者荣耀 path calls CommonToy.scheduleDetectRunnable() from
      * the detection runnable itself.  On that build the Handler.postDelayed
      * hook does not observe the call, leaving the vendor's 2000 ms delay in
-     * place. Replace the scheduling method directly and remove any stale
-     * vendor callback before posting the configured cadence.
+     * place. Keep a pending callback rather than cancelling the only live scan.
      */
     private static Object interceptGameLabSchedule(AugmentModule module, Chain chain)
             throws Throwable {
@@ -550,6 +558,7 @@ final class AiTriggerSpeedHook {
         Object handlerValue = readField(toy, "mHandler");
         Object runnableValue = readField(toy, "mDetectRunnable");
         if (!(handlerValue instanceof Handler) || !(runnableValue instanceof Runnable)) {
+            HookTelemetry.event("AI", "scan_native");
             traceStage("GAMELAB_SCAN_SCHEDULE_SKIPPED owner=" + toy.getClass().getName()
                     + " handler=" + (handlerValue == null ? "null"
                     : handlerValue.getClass().getName())
@@ -563,20 +572,28 @@ final class AiTriggerSpeedHook {
         long original = intField(toy, "MSG_DELAY_TIME", 2000);
         long target = AiTriggerTimingPolicy.scanDelay(
                 original, config.templateScanMs, MIN_TEMPLATE_SCAN_MS);
-        handler.removeCallbacks(runnable);
+        if (handler.hasCallbacks(runnable)) return null;
+        if (!handler.postDelayed(runnable, target)) {
+            HookTelemetry.event("AI", "scan_rejected");
+            traceStage("GAMELAB_SCAN_SCHEDULE_REJECTED");
+            return chain.proceed();
+        }
+        HookTelemetry.event("AI", "scan_queued");
         traceStage("GAMELAB_SCAN_SCHEDULE owner=" + toy.getClass().getName()
                 + " originalDelay=" + original + " scheduledDelay=" + target);
         hit(module, GAME_LAB_PACKAGE + "|scan_schedule|2000->" + target);
-        handler.postDelayed(runnable, target);
         return null;
     }
 
     private static Object interceptGameLabStartDetect(AugmentModule module, Chain chain)
             throws Throwable {
         Config config = config(module, chain.getThisObject());
-        if (!config.enabled || !isGameLabBusy(chain.getThisObject())) {
+        if (!config.enabled) return chain.proceed();
+        if (!isGameLabBusy(chain.getThisObject())) {
+            HookTelemetry.event("AI", "scan_started");
             return chain.proceed();
         }
+        HookTelemetry.event("AI", "scan_busy");
         hit(module, GAME_LAB_PACKAGE + "|scan_skip_busy");
         // CommonToy$2 always schedules its next pass after this method returns.
         // Skipping only the capture/submission prevents an executor backlog
@@ -639,6 +656,10 @@ final class AiTriggerSpeedHook {
      */
     private static Object interceptGameLabMatchThreshold(AugmentModule module, Chain chain)
             throws Throwable {
+        Object active = VALIDATING_SCENE.get();
+        SceneFrame frame = LAST_SCENE_FRAME.get();
+        if (active == null || active != chain.getThisObject()
+                || frame == null || frame.scene != active) return chain.proceed();
         Config config = config(module, chain.getThisObject());
         Object value = chain.getArg(2);
         if (!config.enabled || !(value instanceof Number)) return chain.proceed();
@@ -761,9 +782,16 @@ final class AiTriggerSpeedHook {
                 || config.cooldownMs >= delay) {
             return chain.proceed();
         }
-        hit(module, "com.zte.game.plugintrigger|policy_interval|" + delay
-                + "->" + config.cooldownMs);
-        return chain.proceed(new Object[]{chain.getArg(0), Long.valueOf(config.cooldownMs)});
+        Object result = chain.proceed(new Object[]{chain.getArg(0), Long.valueOf(config.cooldownMs)});
+        if (Boolean.TRUE.equals(result)) {
+            HookTelemetry.event("AI", "policy_queued");
+            hit(module, "com.zte.game.plugintrigger|policy_interval|" + delay
+                    + "->" + config.cooldownMs);
+        } else {
+            HookTelemetry.event("AI", "policy_rejected");
+            traceStage("POLICY_INTERVAL_REJECTED");
+        }
+        return result;
     }
 
     private static Object interceptTriggerStart(AugmentModule module, Chain chain)
@@ -812,12 +840,24 @@ final class AiTriggerSpeedHook {
             for (Integer id : policyIds) {
                 if (id == null) continue;
                 int what = id.intValue() + 1000;
-                handler.removeMessages(what);
+                // The send hooks above apply the configured interval at the source. Never
+                // destroy an already queued vendor reset before a replacement can be accepted.
+                if (handler.hasMessages(what)) {
+                    HookTelemetry.event("AI", "policy_native");
+                    continue;
+                }
+                Object running = readField(manager, "mIsPolicyRunning");
+                if (!(running instanceof Map) || !Boolean.TRUE.equals(((Map<?, ?>) running).get(id))) continue;
                 Message message = handler.obtainMessage();
                 message.what = what;
                 message.arg1 = id.intValue();
-                handler.sendMessageDelayed(message, delayMs);
-                count++;
+                if (handler.sendMessageDelayed(message, delayMs)) {
+                    count++;
+                    HookTelemetry.event("AI", "policy_queued");
+                } else {
+                    HookTelemetry.event("AI", "policy_rejected");
+                    traceStage("POLICY_RESET_REJECTED policy=" + id);
+                }
             }
             if (count > 0) {
                 hit(module, PLUGIN_PACKAGE + "|policy_reschedule|" + count
@@ -926,7 +966,7 @@ final class AiTriggerSpeedHook {
             throws Throwable {
         Config config = config(module, chain.getThisObject());
         Object scene = chain.getThisObject();
-        if (!config.enabled || !isTemplateScene(scene)) return chain.proceed();
+        if (!config.enabled || scene == null || scene != VALIDATING_SCENE.get()) return chain.proceed();
 
         Object screen = chain.getArg(0);
         int cols = matDimension(screen, "cols");
@@ -937,6 +977,7 @@ final class AiTriggerSpeedHook {
         int endY = intField(scene, "mEndY", -1);
         if (cols <= 0 || rows <= 0 || x < 0 || y < 0 || endX <= x || endY <= y
                 || endX > cols || endY > rows) {
+            HookTelemetry.event("AI", "crop_unavailable");
             return chain.proceed();
         }
 
@@ -964,9 +1005,16 @@ final class AiTriggerSpeedHook {
 
         LAST_SCENE_FRAME.remove();
         boolean changedX = writeField(scene, "mX", left);
-        boolean changedY = writeField(scene, "mY", top);
-        boolean changedEndX = writeField(scene, "mEndX", right);
-        boolean changedEndY = writeField(scene, "mEndY", bottom);
+        boolean changedY = changedX && writeField(scene, "mY", top);
+        boolean changedEndX = changedY && writeField(scene, "mEndX", right);
+        boolean changedEndY = changedEndX && writeField(scene, "mEndY", bottom);
+        if (!changedEndY) {
+            if (changedX) writeField(scene, "mX", x);
+            if (changedY) writeField(scene, "mY", y);
+            if (changedEndX) writeField(scene, "mEndX", endX);
+            HookTelemetry.event("AI", "crop_write_failed");
+            return chain.proceed();
+        }
         try {
             Object result = chain.proceed();
             if (result != null) {
@@ -987,13 +1035,17 @@ final class AiTriggerSpeedHook {
     }
 
     @SuppressWarnings("unchecked")
-    private static Object interceptGameLabTemplateRecognize(AugmentModule module, Chain chain)
+    private static Object interceptGameLabTemplateRecognize(AugmentModule module, Chain chain, TemplateRoute route)
             throws Throwable {
         Config config = config(module, chain.getThisObject());
         if (!config.enabled) return chain.proceed();
 
         Object scene = chain.getThisObject();
         Object template = readField(scene, "mSceneTemplateSrc");
+        if (!route.supports(scene, template) || VALIDATING_SCENE.get() != null) {
+            HookTelemetry.event("AI", "template_native");
+            return chain.proceed();
+        }
         long frameDigest = frameDigest(chain.getArg(0));
         if (isRepeatedNonMatch(scene, template, frameDigest, config.templateScanMs)) {
             hit(module, GAME_LAB_PACKAGE + "|same_frame_skip");
@@ -1002,6 +1054,7 @@ final class AiTriggerSpeedHook {
 
         Object consumerValue = chain.getArg(2);
         if (!(consumerValue instanceof Consumer)) {
+            HookTelemetry.event("AI", "reject_consumer");
             hit(module, GAME_LAB_PACKAGE + "|reject_consumer");
             rememberFrame(scene, template, frameDigest, false);
             return Boolean.FALSE;
@@ -1010,25 +1063,32 @@ final class AiTriggerSpeedHook {
         List<Object> pending = new ArrayList<>();
         Consumer<Object> buffer = pending::add;
         LAST_SCENE_FRAME.remove();
+        VALIDATING_SCENE.set(scene);
         try {
             Object result = chain.proceed(new Object[]{chain.getArg(0), chain.getArg(1), buffer});
             if (!(result instanceof Boolean) || !((Boolean) result)) {
+                HookTelemetry.event("AI", "no_match");
                 rememberFrame(scene, template, frameDigest, false);
                 return result;
             }
             int policyId = intField(chain.getThisObject(), "mPolicyId", -1);
+            HookTelemetry.event("AI", "match");
             traceStage("RECOGNITION_MATCH policy=" + policyId
                     + " pendingEvents=" + pending.size());
             SceneFrame frame = LAST_SCENE_FRAME.get();
             if (frame == null || frame.scene != chain.getThisObject()
                     || !hasMatchingForeground(frame, template)) {
-                traceStage("RECOGNITION_REJECT_TEMPLATE policy=" + policyId);
+                String reason = frame == null ? "missing_frame"
+                        : frame.scene != scene ? "wrong_frame" : "reject_foreground";
+                HookTelemetry.event("AI", reason);
+                traceStage("RECOGNITION_REJECT_TEMPLATE policy=" + policyId + " reason=" + reason);
                 hit(module, GAME_LAB_PACKAGE + "|reject_template|"
                         + policyId);
                 rememberFrame(scene, template, frameDigest, false);
                 return Boolean.FALSE;
             }
             if (pending.isEmpty()) {
+                HookTelemetry.event("AI", "reject_empty");
                 traceStage("RECOGNITION_REJECT_EMPTY_EVENT policy=" + policyId);
                 hit(module, GAME_LAB_PACKAGE + "|reject_empty_event|"
                         + policyId);
@@ -1040,12 +1100,14 @@ final class AiTriggerSpeedHook {
             for (Object event : pending) consumer.accept(event);
             flushGameLabEventConsumer(module, consumer, policyId);
             traceStage("ACTION_EVENT_DELIVERY_END policy=" + policyId);
+            HookTelemetry.event("AI", "delivered");
             hit(module, GAME_LAB_PACKAGE + "|verified|"
                     + policyId);
             traceStage("RECOGNITION_VERIFIED policy=" + policyId);
             rememberFrame(scene, template, frameDigest, true);
             return result;
         } finally {
+            VALIDATING_SCENE.remove();
             LAST_SCENE_FRAME.remove();
         }
     }
@@ -1087,12 +1149,42 @@ final class AiTriggerSpeedHook {
         return result;
     }
 
-    private static boolean isTemplateScene(Object scene) {
-        if (scene == null || !GAME_LAB_COMMON_SCENE.equals(scene.getClass().getName())) {
+    /** Bind capabilities to the actual hook. An override bypassing that crop must stay native. */
+    private static final class TemplateRoute extends ClassValue<Boolean> {
+        private final Class<?> owner;
+        private final Method crop;
+
+        TemplateRoute(Class<?> owner, Method crop) {
+            this.owner = owner;
+            this.crop = crop;
+        }
+
+        @Override protected Boolean computeValue(Class<?> type) {
+            if (!owner.isAssignableFrom(type) || !crop.equals(findGameLabCropMethod(type))) return false;
+            for (String name : new String[]{"mX", "mY", "mEndX", "mEndY"}) {
+                if (!writableCoordinate(type, name)) return false;
+            }
+            return true;
+        }
+
+        private static boolean writableCoordinate(Class<?> type, String name) {
+            for (Class<?> cls = type; cls != null; cls = cls.getSuperclass()) {
+                try {
+                    Field field = cls.getDeclaredField(name);
+                    int mods = field.getModifiers();
+                    return !java.lang.reflect.Modifier.isStatic(mods) && !java.lang.reflect.Modifier.isFinal(mods)
+                            && (field.getType() == int.class || field.getType() == Integer.class);
+                } catch (NoSuchFieldException inherited) {
+                    // Check the inherited layout, without accepting a shadow field of a different type.
+                } catch (RuntimeException unavailable) { return false; }
+            }
             return false;
         }
-        return readField(scene, "mSceneTemplateSrc") != null
-                && intField(scene, "mSceneType", -1) == 1;
+
+        boolean supports(Object scene, Object template) {
+            return scene != null && crop.getReturnType().isInstance(template) && get(scene.getClass())
+                    && Integer.valueOf(1).equals(readField(scene, "mSceneType"));
+        }
     }
 
     private static boolean hasMatchingForeground(SceneFrame frame, Object template) {
@@ -1192,6 +1284,8 @@ final class AiTriggerSpeedHook {
             } catch (Throwable ignored) {
                 value = Config.DISABLED;
             }
+            if (cachedConfig == null || cachedConfig.enabled != value.enabled)
+                HookTelemetry.event("AI", value.enabled ? "template_enabled" : "template_disabled");
             cachedConfig = value;
             lastConfigRead = now;
             return value;
@@ -1379,7 +1473,7 @@ final class AiTriggerSpeedHook {
                 for (Method method : current.getDeclaredMethods()) {
                     Class<?>[] parameters = method.getParameterTypes();
                     if (!"cutSceneImgBlock".equals(method.getName())
-                            || method.getReturnType() == null || parameters.length != 1) continue;
+                            || java.lang.reflect.Modifier.isStatic(method.getModifiers()) || parameters.length != 1) continue;
                     if ("org.opencv.core.Mat".equals(method.getReturnType().getName())
                             && "org.opencv.core.Mat".equals(parameters[0].getName())) {
                         return method;
@@ -1413,10 +1507,11 @@ final class AiTriggerSpeedHook {
                 for (Method method : current.getDeclaredMethods()) {
                     Class<?>[] parameters = method.getParameterTypes();
                     if (!"recognizeTemplateScene".equals(method.getName())
+                            || java.lang.reflect.Modifier.isStatic(method.getModifiers())
                             || method.getReturnType() != boolean.class || parameters.length != 3
                             || !"org.opencv.core.Mat".equals(parameters[0].getName())
                             || parameters[1] != long.class
-                            || !Consumer.class.isAssignableFrom(parameters[2])) continue;
+                            || parameters[2] != Consumer.class) continue;
                     return method;
                 }
             } catch (Throwable ignored) { }

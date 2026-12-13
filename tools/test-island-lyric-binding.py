@@ -9,6 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "android/app/src/main/java/ls/augment/com"
 STUBS = {
+    "android.annotation.SuppressLint": "public @interface SuppressLint {String[] value();}",
     "android.content.Context": "public class Context {}",
     "android.os.Looper": "public class Looper {public static Looper getMainLooper(){return null;}}",
     "android.os.SystemClock": "public class SystemClock {public static long now=100; public static long elapsedRealtime(){return now;}}",
@@ -49,40 +50,64 @@ STUBS = {
     }""",
     "android.text.TextUtils": """public class TextUtils {public enum TruncateAt {END,MARQUEE}
       public static boolean equals(CharSequence a,CharSequence b){return a.toString().contentEquals(b);}}""",
-    "android.view.Gravity": "public class Gravity{public static final int CENTER_VERTICAL=16;}",
+    "android.view.Gravity": "public class Gravity{public static final int CENTER_VERTICAL=16,TOP=48,START=8388611;}",
     "android.view.View": """public class View{
-      public static final int VISIBLE=0,GONE=8; public int visibility; public ViewGroup parent; public Object tag;
+      public static final int VISIBLE=0,INVISIBLE=4,GONE=8; public int visibility; public ViewGroup parent; public Object tag;
+      public int l,t,h;public Object params;public float translationY,alpha=1;public boolean shown;
+      public Object getLayoutParams(){return params;}public boolean isShown(){return shown;}
+      public int getHeight(){return h;}public int getTop(){return t;}public int getLeft(){return l;}
+      public int getBottom(){return t+h;}public int getRight(){return l+width;}public float getY(){return t+translationY;}
+      public float getTranslationY(){return translationY;}public void setTranslationY(float y){translationY=y;}
+      public void setAlpha(float a){alpha=a;}public float getAlpha(){return alpha;}
+      public int getPaddingLeft(){return 0;}public int getPaddingRight(){return 0;}public int getPaddingTop(){return 0;}
+      public interface OnLayoutChangeListener {void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob);}
+      public java.util.List<OnLayoutChangeListener> bounds=new java.util.ArrayList<>();
+      public void addOnLayoutChangeListener(OnLayoutChangeListener fn){bounds.add(fn);}
+      public void removeOnLayoutChangeListener(OnLayoutChangeListener fn){bounds.remove(fn);}
+      public void layout(int left,int top,int right,int bottom){
+        int ol=l, ot=t, or=getRight(),ob=getBottom();l=left;t=top;width=right-left;h=bottom-top;
+        for(var cb:bounds)cb.onLayoutChange(this,l,t,right,bottom,ol,ot,or,ob);}
       public android.content.Context getContext(){return new android.content.Context();}
-      public void setTag(Object t){tag=t;}public ViewGroup getParent(){return parent;}
+      public void setTag(Object t){tag=t;}public Object getParent(){return parent;}
       public void setVisibility(int v){visibility=v;}public int getVisibility(){return visibility;}
       public boolean isAttachedToWindow(){return true;} public void onVisibilityAggregated(boolean shown){}
       public int width=1;public int getWidth(){return width;} protected void onSizeChanged(int w,int h,int o,int p){}
       public void resize(int w){int old=width;width=w;onSizeChanged(w,10,old,10);}public boolean selected;
       public void setSelected(boolean b){selected=b;}
       public interface OnAttachStateChangeListener {void onViewAttachedToWindow(View v);void onViewDetachedFromWindow(View v);}
-      public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){}public void removeOnAttachStateChangeListener(OnAttachStateChangeListener l){}
+      public java.util.List<OnAttachStateChangeListener> attachments=new java.util.ArrayList<>();
+      public void addOnAttachStateChangeListener(OnAttachStateChangeListener fn){attachments.add(fn);}
+      public void removeOnAttachStateChangeListener(OnAttachStateChangeListener fn){attachments.remove(fn);}
     }""",
     "android.view.ViewGroup": """public class ViewGroup extends View{public java.util.List<View> children=new java.util.ArrayList<>();
-      public void addView(View v,Object p){children.add(v);v.parent=this;}public void removeView(View v){children.remove(v);v.parent=null;}}""",
+      public void addView(View v,Object p){children.add(v);v.parent=this;v.params=p;}public void removeView(View v){children.remove(v);v.parent=null;}}""",
     "android.widget.FrameLayout": """public class FrameLayout extends android.view.ViewGroup {
-      public static class LayoutParams {public LayoutParams(int w,int h,int... g){}public void setMarginStart(int n){}public void setMarginEnd(int n){}}
+      public static class LayoutParams {public int width; public LayoutParams(int w,int h,int... g){width=w;}
+        public void setMarginStart(int n){}public void setMarginEnd(int n){}
+        public int getMarginStart(){return 0;}public int getMarginEnd(){return 0;}}
     }""",
     "android.widget.LinearLayout": """public class LinearLayout extends android.view.ViewGroup {public static final int VERTICAL=1;
       public LinearLayout(android.content.Context c){}public int getOrientation(){return VERTICAL;}public void setOrientation(int n){}
-      public static class LayoutParams{public LayoutParams(int w,int h){}}}""",
+      public static class LayoutParams{public int height;public float weight;public LayoutParams(int w,int h){height=h;}}}""",
+    "android.widget.SeekBar": "public class SeekBar extends android.view.View {}",
     "android.widget.TextView": """public class TextView extends android.view.View{
+      public int getMaxWidth(){return 227;}
       public CharSequence text="";public TextView(android.content.Context c){}
       public CharSequence getText(){return text;} public void setText(CharSequence s){text=s;}
       public enum BufferType{SPANNABLE}public void setText(CharSequence s,BufferType type){text=new android.text.SpannableString(s);}
       int maxLines=1;public void setMaxLines(int n){maxLines=n;}public int getMaxLines(){return maxLines;}
       public int getCompoundPaddingLeft(){return 0;}public int getCompoundPaddingRight(){return 0;}public int length(){return text.length();}
       public void setMarqueeRepeatLimit(int n){}
-      public void setSingleLine(boolean b){}public void setTextColor(int c){}public void setTextSize(int n){}
+      public void setSingleLine(boolean b){maxLines=b?1:Integer.MAX_VALUE;}public void setTextColor(int c){}public void setTextSize(int n){}
       public android.text.TextUtils.TruncateAt ellipsize;public void setEllipsize(android.text.TextUtils.TruncateAt t){ellipsize=t;}public Paint getPaint(){return new Paint();}
       public static class Paint {public float measureText(String s){return s.length();}public float measureText(CharSequence s,int a,int b){return b-a;}}
     }""",
     "ls.augment.com.IslandSceneRegistry": 'public class IslandSceneRegistry{public static final String LYRIC_SOURCE="source",LYRIC_INFO="info",LYRIC_HIGHLIGHT="highlight",LYRIC_SCROLL="scroll",LYRIC_SECONDARY="secondary";}',
-    "ls.augment.com.IslandVisualSpec": "public class IslandVisualSpec {public static final int PRIMARY=-1,SECONDARY=-2,MUSIC=-3;}",
+    "ls.augment.com.IslandVisualSpec": "public class IslandVisualSpec {public static final int PRIMARY=-1,SECONDARY=-2,MUSIC=-3,TITLE=16,DETAIL=12;}",
+    "ls.augment.com.hook.HookTelemetry": """class HookTelemetry{
+      static java.util.List<String> events=new java.util.ArrayList<>();
+      static void event(String key,String code){if(!key.equals("LYRICS")||!code.matches("[a-z0-9_]{1,48}"))throw new AssertionError(code);events.add(code);}
+    }""",
     "ls.augment.com.hook.SystemUiAdapter": """class SystemUiAdapter{
       static Object field(Object o,String k){try{return o.getClass().getField(k).get(o);}catch(Exception e){return null;}}
       static Object call(Object o,String k){return field(o,k);}
@@ -97,7 +122,9 @@ STUBS = {
     "ls.augment.com.hook.IslandCompactWidth": """class IslandCompactWidth{IslandCompactWidth(Object c,Object m,Object a){}
       void restore(){}void apply(float f,boolean b){}}""",
     "ls.augment.com.hook.Native12IslandStyle": "class Native12IslandStyle{static int dp(Object c,int n){return n;}}",
-    "ls.augment.com.hook.IslandMediaLayout": "class IslandMediaLayout{static boolean supportsLyrics(Object o){return true;}}",
+    "ls.augment.com.hook.IslandMediaLayout": """class IslandMediaLayout{
+      static boolean supportsLyrics(Object o){return Boolean.TRUE.equals(SystemUiAdapter.field(o,"reflow"));}
+    }""",
     "ls.augment.com.step.PlayerLyrics": "class PlayerLyrics{static int source(String p){return 0;}}",
     "ls.augment.com.step.LyricSources": """class LyricSources{static String lookup(int s,String t,String a,long d,String p,String id){return "[00:00]online "+id;}}""",
     "ls.augment.com.step.LyricLookup": """public class LyricLookup{
@@ -135,7 +162,8 @@ def main():
             path.write_text("package " + package + ";\n" + body, encoding="utf-8")
         sources = list(out.rglob("*.java"))
         sources += [SRC/(name+".java") for name in ("hook/IslandMediaLyrics", "hook/IslandLyricTimeline",
-                    "hook/IslandLyricInfo", "hook/IslandLyricClock", "hook/IslandLyricLabel", "step/SongLines", "step/IslandLyricsSource")]
+                    "hook/IslandLyricInfo", "hook/IslandLyricClock", "hook/IslandLyricLabel", "hook/IslandLyricPanel",
+                    "step/SongLines", "step/IslandLyricsSource")]
         sources.append(ROOT/"tools/fixtures/island-lyrics/IslandLyricBindingCases.java")
         subprocess.run([shutil.which("javac") or "javac", "-encoding", "UTF-8", "-cp", str(jar),
                         "-d", str(out), *map(str, sources)], check=True)

@@ -5,8 +5,10 @@ import android.media.session.MediaController;
 import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import java.util.concurrent.TimeUnit;
 import ls.augment.com.step.LyricLookup;
@@ -19,10 +21,104 @@ public final class IslandLyricBindingCases {
         checks++;
     }
     public static class Panel extends FrameLayout {
+        public boolean reflow = true;
         public LinearLayout mDisplayContainer = new LinearLayout(null);
         public MediaController mMediaController;
     }
     public static class Card extends FrameLayout { public Panel getPanelIsland; }
+    public static class Ordinary extends Panel {
+        public TextView mDisplayTitle = new TextView(null), mDisplayText = new TextView(null);
+        public FrameLayout progress = new FrameLayout();
+        public SeekBar mMediaProgress = new SeekBar();
+        Ordinary() {
+            reflow = false;
+            addView(mDisplayContainer, new FrameLayout.LayoutParams(-2,-2));
+            mDisplayContainer.addView(mDisplayTitle, null);
+            mDisplayContainer.addView(mDisplayText, null);
+            addView(progress, null);
+            progress.addView(mMediaProgress, null);
+            layout(0,0,336,169);
+            mDisplayContainer.layout(70,29,250,69);
+            progress.layout(0,65,336,110);
+            mMediaProgress.layout(0,4,336,28);
+        }
+    }
+
+    private static void ordinaryBinding(IslandMediaLyrics binding, Card card, MediaController player) {
+        class Inherited extends Ordinary {}
+        Ordinary panel = new Inherited();
+        player.data.put("album","sample album");
+        FeatureSettings.scroll = FeatureSettings.secondary = FeatureSettings.highlight = true;
+        FeatureSettings.info = false;
+        FeatureSettings.choice = 4;
+        binding.bind(null,card,panel,player,11);
+        IslandLyricPanel rows=(IslandLyricPanel)panel.children.get(2);
+        IslandLyricLabel small=(IslandLyricLabel)card.children.get(0);
+        IslandLyricLabel large=(IslandLyricLabel)rows.children.get(1);
+        check(rows.mode==IslandLyricPanel.Mode.ORDINARY && panel.mDisplayContainer.children.size()==2,
+                "no injected header rows on fixed native panel");
+        check(rows.children.size()==2 && rows.children.get(0).getVisibility()==View.GONE
+                && large.getMaxLines()==1 && large.getText().toString().equals("first"),
+                "one cue replaces extra album and supplementary rows");
+        check(small.getVisibility()==View.VISIBLE && rows.getAlpha()==0,"collapsed before measure");
+        rows.onVisibilityAggregated(true);
+        check(small.getVisibility()==View.INVISIBLE,"opening hides compact before first frame");
+        rows.layout(70,0,297,20);
+        check(rows.getAlpha()==1 && panel.mDisplayContainer.getY()>=2
+                && rows.getY()>=panel.mDisplayContainer.getY()+panel.mDisplayContainer.getHeight()+2
+                && rows.getY()+rows.getHeight()<=panel.progress.getY()+panel.mMediaProgress.getY()-2,
+                "measured boundaries protect both header and seek touch area");
+        player.cb.onPlaybackStateChanged(new PlaybackState(2,3000,100,1));
+        check(large.getText().toString().equals("following") && small.getVisibility()==View.INVISIBLE,
+                "cue change cannot re-show compact in expanded panel");
+        rows.onVisibilityAggregated(false);
+        check(small.getVisibility()==View.VISIBLE && text(card).equals("following"),"closing restores current cue");
+        rows.onVisibilityAggregated(true);
+        rows.layout(70,0,297,42);
+        check(rows.getAlpha()==0 && panel.mDisplayContainer.getTranslationY()==0
+                && small.getVisibility()==View.INVISIBLE,"large font keeps original controls usable");
+        rows.layout(70,0,297,20);
+        check(rows.getAlpha()==1,"restores single safe row after resize");
+        panel.progress.layout(0,35,336,80);
+        check(rows.getAlpha()==0 && panel.mDisplayContainer.getTranslationY()==0,"seek movement rechecked");
+        panel.progress.layout(0,65,336,110);
+        check(rows.getAlpha()==1 && panel.mDisplayContainer.getTranslationY()<0,"normal geometry restored");
+        panel.attachments.get(0).onViewDetachedFromWindow(panel);
+        check(small.getVisibility()==View.VISIBLE,"detach restores compact on interrupted close");
+        binding.clear();
+        check(panel.children.size()==2 && panel.mDisplayContainer.getTranslationY()==0 && card.children.isEmpty()
+                && panel.progress.bounds.isEmpty() && panel.mMediaProgress.bounds.isEmpty()
+                && panel.mDisplayContainer.bounds.isEmpty() && ((View)rows).bounds.isEmpty()
+                && panel.attachments.isEmpty() && card.attachments.isEmpty(),"release positions and listeners");
+        panel.mMediaProgress=null;
+        panel.shown=true;
+        binding.bind(null,card,panel,player,11);
+        IslandLyricPanel watch=(IslandLyricPanel)panel.children.get(2);
+        check(watch.mode==IslandLyricPanel.Mode.COMPACT_ONLY && watch.children.isEmpty()
+                && card.children.get(0).getVisibility()==View.INVISIBLE,"missing seek keeps expanded native");
+        rows.onVisibilityAggregated(false);
+        check(card.children.get(0).getVisibility()==View.INVISIBLE,"released panel cannot affect new binding");
+        watch.onVisibilityAggregated(false);
+        check(card.children.get(0).getVisibility()==View.VISIBLE,"missing seek retains compact support");
+        binding.clear();
+        Ordinary direct = new Ordinary();
+        direct.progress.removeView(direct.mMediaProgress);
+        direct.removeView(direct.progress);
+        direct.addView(direct.mMediaProgress, null);
+        direct.mMediaProgress.layout(0,69,336,93);
+        binding.bind(null,card,direct,player,11);
+        IslandLyricPanel directRows=(IslandLyricPanel)direct.children.get(2);
+        directRows.layout(70,0,297,20);
+        check(directRows.getAlpha()==1 && directRows.getY()+directRows.getHeight()<=67,
+                "direct seek uses panel coordinates");
+        direct.mDisplayContainer.setTranslationY(8);
+        directRows.layout(70,0,297,24);
+        check(directRows.getAlpha()==0 && direct.mDisplayContainer.getTranslationY()==8,
+                "unowned native motion takes precedence");
+        binding.clear();
+        check(direct.bounds.isEmpty() && direct.mDisplayContainer.getTranslationY()==8,
+                "clear preserves foreign transforms");
+    }
 
     private static Runnable result() throws Exception {
         Runnable callback = Handler.ready.poll(4, TimeUnit.SECONDS);
@@ -78,14 +174,19 @@ public final class IslandLyricBindingCases {
         IslandMediaLyrics.bindFullscreen(binding,null,card,a,10);
         check(text(card).equals("original") && Handler.delay==2000,"defaults keep session lyrics");
         LinearLayout block=(LinearLayout)panel.children.get(0);
-        check(((TextView)block.children.get(1)).text.equals("译文"),"legacy translation");
+        check(((TextView)block.children.get(2)).text.equals("译文"),"legacy translation");
         FeatureSettings.info=true;FeatureSettings.listener.run();
         result().run();
         check(text(card).equals("天空") && Handler.delay==1000,"description extras and exact end scheduling");
         IslandLyricLabel compact=(IslandLyricLabel)card.children.get(0);
-        IslandLyricLabel expanded=(IslandLyricLabel)block.children.get(0);
-        compact.onVisibilityAggregated(true);expanded.onVisibilityAggregated(true);
-        TextView sub=(TextView)block.children.get(1);
+        IslandLyricLabel expanded=(IslandLyricLabel)block.children.get(1);
+        compact.onVisibilityAggregated(true);
+        TextView sub=(TextView)block.children.get(2);
+        block.onVisibilityAggregated(true);
+        check(compact.getVisibility()==View.INVISIBLE && expanded.getVisibility()==View.VISIBLE,
+                "fullscreen open suppresses compact even before a subsequent tick");
+        block.onVisibilityAggregated(false);
+        check(compact.getVisibility()==View.VISIBLE,"fullscreen close restores compact");
         FeatureSettings.highlight=true;FeatureSettings.scroll=true;FeatureSettings.secondary=true;
         FeatureSettings.listener.run();
         var spans=(android.text.SpannableString)compact.getText();
@@ -103,7 +204,7 @@ public final class IslandLyricBindingCases {
         compact.resize(1);compact.onVisibilityAggregated(false);expanded.onVisibilityAggregated(false);
         result().run();
         check(!compact.selected && spans.start==-1 && Handler.delay==500,"invisible host clears effects");
-        compact.onVisibilityAggregated(true);expanded.onVisibilityAggregated(true);result().run();
+        compact.onVisibilityAggregated(true);result().run();
         check(compact.selected && spans.start==1,"return to visible host at current word");
         SystemClock.now=100;
         a.state=new PlaybackState(2,1100,100,1);a.cb.onPlaybackStateChanged(a.state);
@@ -155,11 +256,30 @@ public final class IslandLyricBindingCases {
         OldPanel old=new OldPanel();
         FeatureSettings.secondary=true;b.data.clear();b.data.put("lrc","[00:00]first\n[00:03]following");
         binding.bind(null,card,old,b,11);
-        check(old.children.size()==3 && ((TextView)old.children.get(2)).length()==0,"legacy header fallback");
+        IslandLyricPanel legacy=(IslandLyricPanel)old.children.get(0);
+        check(legacy.children.size()==3 && ((TextView)legacy.children.get(2)).length()==0,"legacy header fallback");
+        binding.clear();
+        check(old.children.isEmpty(),"legacy rows released");
+        class Nested extends LinearLayout {
+            public LinearLayout mDisplayContainer=new LinearLayout(null);
+            Nested(int height){super(null);addView(mDisplayContainer,new LinearLayout.LayoutParams(-1,height));}
+        }
+        Nested wrapped = new Nested(-2);
+        binding.bind(null,card,wrapped,b,11);
+        check(wrapped.mDisplayContainer.children.size()==1,"wrapping legacy header remains available");
+        binding.clear();
+        Nested fixed = new Nested(32);
+        binding.bind(null,card,fixed,b,11);
+        check(fixed.mDisplayContainer.children.isEmpty() && text(card).equals("first"),
+                "unknown fixed header keeps native geometry");
         binding.clear();
         binding.bind(null,card,new FrameLayout(),b,11);
         check(text(card).equals("first"),"missing header leaves compact label operational");
         binding.clear();
+        ordinaryBinding(binding,card,b);
+        check(HookTelemetry.events.containsAll(java.util.List.of("panel_ordinary","panel_vertical",
+            "panel_fullscreen","panel_header_missing","panel_seek_missing","panel_space_insufficient","panel_layout_missing")),
+            "fixed diagnostics for each layout and fallback");
         System.out.println("PASS " + checks + " island timeline, source routing, clock and binding checks");
     }
 }

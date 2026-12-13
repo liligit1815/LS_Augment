@@ -25,6 +25,7 @@ import java.lang.reflect.*;
 import java.util.*;
 import android.os.Message;
 public class TestAiHandlerScopeRuntime {
+ static class HookTelemetry {static void event(String area,String code){throw new AssertionError("unrelated handler logged");}}
  static final String PLUGIN_PACKAGE="com.zte.game.plugintrigger",CLICK_HANDLER="click";
  static class Config {boolean enabled,diagnostics;Config(boolean e,boolean d){enabled=e;diagnostics=d;}}
  static Config current=new Config(false,false);static int replacements,traces;

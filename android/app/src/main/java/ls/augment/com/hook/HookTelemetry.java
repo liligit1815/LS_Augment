@@ -11,6 +11,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import org.json.*;
 import ls.augment.com.BuildConfig;
+import ls.augment.com.FeedbackEvents;
 import ls.augment.com.ShoulderSwitchLogPolicy;
 import ls.augment.com.AtomicWorkbenchLogPolicy;
 import ls.augment.com.hook.HookTelemetryObserver.Counter;
@@ -157,6 +158,15 @@ final class HookTelemetry {
                 if(error instanceof Error)throw (Error)error;throw new IllegalStateException(error);}
         }
     };}
+    /** State codes only. No disk I/O, Settings writes or provider calls on the hooked thread. */
+    static void event(String area,String code){
+        try{
+            String sample=FeedbackEvents.sample(area,code,SystemClock.elapsedRealtime(),System.currentTimeMillis());
+            if(sample==null)return;
+            if(!trace.offer(new String[]{FeedbackEvents.FEATURE,sample}))recordDrop("queue_full",1);
+            requestPublish(1000);
+        }catch(RuntimeException ignored){ /* Observations never affect the host action. */ }
+    }
     static void detail(String feature,String value){
         if((feature.equals("AI")&&!ai)||(feature.equals("SHOULDER")&&!shoulder))return;
         String text="seq="+sequence.incrementAndGet()+" wall="+System.currentTimeMillis()+" elapsed="+SystemClock.elapsedRealtime()+" thread="+Thread.currentThread().getName()+" "+value;

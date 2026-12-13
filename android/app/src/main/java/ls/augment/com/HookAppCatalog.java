@@ -136,6 +136,10 @@ public final class HookAppCatalog {
         add(GAME, "combo_speed", "一键连招速度", "录制连招的播放倍率与预览");
         add(GAME, "super_resolution", "超分与破坏神模式", "性能模式超分、破坏神模式与共存策略");
         add(AI_TRIGGER, "ai_trigger", "AI 触发器参数", "识别间隔、模板、点击队列与 YOLO 设置");
+        KEY_TARGETS.put(ConfigSchema.LIQUID_FIXED_ENABLED,FAN);
+        KEY_TARGETS.put(ConfigSchema.LIQUID_FIXED_LEVEL,FAN);
+        KEY_TARGETS.put(ConfigSchema.STATUSBAR_METRICS_SECONDS,SYSTEM_UI);
+        add(FAN, "liquid_control", "液冷控制", "固定液冷档位，启停跟随原厂");
         add(FAN, "fan_control", "风扇控制", "固定档位、本机测量与磁贴增强");
         add(THEME, "beautify", "主题无限期使用", "主题试用资源的本地到期恢复策略");
         add(DOUBLE_APP, "double_app", "扩展应用双开", "双开候选应用与低内存限制");
@@ -295,7 +299,7 @@ public final class HookAppCatalog {
         if ("atomic_workbench".equals(route))
             return ScopeRestartPolicy.completeScope(target.restartScope,
                     Arrays.asList("system", "com.zte.mifavor.launcher", "com.autonavi.minimap", "com.android.gallery3d"));
-        if ("fan_control".equals(route)) return "fan";
+        if ("fan_control".equals(route)||"liquid_control".equals(route)) return "fan";
         return target.restartScope;
     }
 

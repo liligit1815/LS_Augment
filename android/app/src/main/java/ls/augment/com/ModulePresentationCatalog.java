@@ -27,6 +27,7 @@ public final class ModulePresentationCatalog {
         new Category("capture","相册与编辑","相册水印、图片编辑、截图与录屏","screenshot",null,6),
         new Category("gaming","游戏空间","AI 触发器、肩键、连招、性能与游戏录制","game","games",18),
         new Category("cooling","散热风扇","转速测量、固定档位、磁贴与息屏运行","fan","games",4),
+        new Category("liquid","液冷控制","跟随原厂开关，固定液冷流速或使用极限档","fan","fan",1),
         new Category("connectivity","网络与连接","USB 文件传输、调试、NFC、Wi-Fi 与飞行模式","files",null,16),
         new Category("apps","应用管理","安装、下载、双开、默认打开与应用隐藏","installer",null,15),
         new Category("system_settings","系统设置","系统更新、竞技键、电池与显示休眠","settings",null,14),

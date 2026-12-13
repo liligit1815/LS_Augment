@@ -1,0 +1,233 @@
+package ls.augment.com;
+
+import java.util.*;
+import ls.augment.com.RapidFireCompatibility.Session;
+import ls.augment.com.RapidFireCompatibility.State;
+import ls.augment.com.RapidFireCompatibility.Token;
+
+/** Compiled by test-rapid-certification-persistence.py with the editor methods below. */
+final class TestRapidFuseActions {
+    static int checks;
+    static void check(boolean ok, String why) {
+        checks++;
+        if (!ok) throw new AssertionError(why);
+    }
+    static final List<String> events = new ArrayList<>();
+    static class FeedbackStages {
+        static void recordRapid(String phase) {
+            check(phase.matches("rapid_[a-z0-9_]{1,42}"), "fixed phase name");
+            events.add(phase);
+        }
+    }
+    static class View {
+        static final int VISIBLE = 0, GONE = 8;
+        int visibility;
+        String text;
+        boolean enabled;
+        void setVisibility(int value) { visibility = value; }
+        void setText(String value) { text = value; }
+        void setTextColor(int color) {}
+        View getContext() { return this; }
+        String getString(int id, String arg) { return arg; }
+    }
+    static class Switch extends View {
+        void setChecked(boolean value) {}
+        boolean isChecked() { return false; }
+        void setEnabled(boolean value) {}
+    }
+    static class R { static class string { static int status_featureeditorcontroller_16; } }
+    static class Ui {
+        int muted, danger;
+        void setButtonEnabled(View v, boolean enabled) { v.enabled = enabled; }
+    }
+    interface Click { void click(Object dialog, int which); }
+    static class AppDialogs {
+        Click confirm, cancel;
+        static AppDialogs builder(TestRapidFuseActions owner) { return owner.dialog = new AppDialogs(); }
+        AppDialogs setTitle(String text) { return this; }
+        AppDialogs setMessage(String text) { return this; }
+        AppDialogs setPositiveButton(String text, Click click) { confirm = click; return this; }
+        AppDialogs setNegativeButton(String text, Click click) { cancel = click; return this; }
+        AppDialogs setOnCancelListener(java.util.function.Consumer<Object> l) { return this; }
+        void show() {}
+    }
+    static class AppConfig extends HashMap<String, String> {
+        static final String TGK_RAPID_FIRE_ENABLED = "enabled", TGK_RAPID_FIRE_COMPAT_TOKEN = "token";
+        static final String TGK_RAPID_FIRE_TEST_SESSION = "session", TGK_RAPID_FIRE_COUNT = "count";
+        static final String DIAGNOSTICS = "diagnostics";
+        record SaveResult(boolean success, String message) {}
+        boolean fail;
+        int saves;
+        SaveResult save(Map<String, String> update) {
+            saves++;
+            check("0".equals(update.get("enabled")), "never enable automatically");
+            if (fail) return new SaveResult(false, "failed");
+            putAll(update);
+            return new SaveResult(true, "ok");
+        }
+    }
+    static class CrashFuseStore {
+        static boolean reset(TestRapidFuseActions owner) {
+            check("0".equals(owner.config.get("enabled")) && owner.config.get("token").isEmpty()
+                    && owner.config.get("session").isEmpty(), "retire credentials before reset");
+            owner.resets++;
+            if (owner.resetFails) return false;
+            owner.fused = false;
+            return true;
+        }
+        static boolean isFused(TestRapidFuseActions owner) { return owner.fused; }
+    }
+    static class RootHideManager {
+        enum RootState { GRANTED }
+        static class RootStatus { RootState state = RootState.GRANTED; }
+        RootHideManager(TestRapidFuseActions owner) { owner.preflights++; }
+        RootStatus rootStatus() { return new RootStatus(); }
+    }
+    static class ResetWriteFence { static boolean stale(long generation) { return false; } }
+    static class Queue {
+        final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
+        boolean isShutdown() { return false; }
+        void execute(Runnable job) { jobs.add(job); }
+        void run() { jobs.remove().run(); }
+        void post(Runnable job) { job.run(); }
+        void postDelayed(Runnable job, long ms) { job.run(); }
+    }
+    final Queue executor = new Queue(), main = new Queue();
+    final AppConfig config = new AppConfig();
+    final Ui ui = new Ui();
+    final Map<String, Switch> switches = new HashMap<>();
+    final View rapidCompatibilityAction = new View(), rapidCompatibilityStatus = new View(),
+            rapidCompatibilityCancel = new View();
+    final String MODULE_RAPID_COMPATIBILITY = "test", section = MODULE_RAPID_COMPATIBILITY;
+    String rapidFingerprint = "a".repeat(64), rapidCaptureSessionId, rapidCaptureFeedback,
+            rapidCancelledSessionId, diag, toast;
+    boolean rapidPagePaused, rapidCaptureInFlight, rapidCaptureLeft, loading, rapidDisablePersistPending,
+            rapidFuseResetPending, fused = true, resetFails;
+    long rapidCaptureDeadline, editorResetGeneration;
+    int rapidCaptureGeneration, resets, preflights, captures;
+    Session rapidSession;
+    AppDialogs dialog;
+    boolean isRapidModule() { return true; }
+    boolean isDestroyed() { return false; }
+    boolean isFinishing() { return false; }
+    boolean rapidNativeLibraryPresent() { return true; }
+    boolean packageInstalled(String name) { return true; }
+    boolean rapidSystemHookIsCurrent() { return true; }
+    void refreshRapidCompatibilityAsync() { throw new AssertionError(); }
+    void updateRapidFeatureUi(boolean enabled) {}
+    void confirmRapidRestart() { throw new AssertionError(); }
+    void verifyRapidSide(Session s, boolean left) { throw new AssertionError(); }
+    void finishRapidVerification(Session s) { throw new AssertionError(); }
+    void captureRapidPhysicalWithRoot(Session s, boolean left) { captures++; }
+    void stopRapidCapture() { rapidCaptureGeneration++; rapidCaptureInFlight = false; }
+    void toast(String value) { toast = value; }
+    String diagnostic(String key) { return diag; }
+    TestRapidFuseActions getSharedPreferences(String name, int mode) { return this; }
+    TestRapidFuseActions edit() { return this; }
+    TestRapidFuseActions putString(String key, String value) { diag = value; return this; }
+    void apply() {}
+
+    /* EDITOR_METHODS */
+
+    TestRapidFuseActions(State state, long age, String diagnostic) {
+        events.clear();
+        diag = diagnostic;
+        long then = System.currentTimeMillis() - age;
+        config.put("session", state == null ? "" : Session.start(rapidFingerprint, then)
+                .withState(state, then).serialize());
+        config.put("token", "");
+        refreshRapidCompatibilityUi();
+    }
+    void openDialog() {
+        check("确认清除熔断".equals(rapidCompatibilityAction.text) && rapidCompatibilityAction.enabled,
+                "fused action available");
+        check(rapidCompatibilityCancel.visibility == View.GONE, "cannot cancel past the lock");
+        onRapidCompatibilityAction();
+        check(dialog != null && config.saves == 0 && executor.jobs.isEmpty(), "confirmation required");
+        check(events.contains("rapid_action_click") && events.contains("rapid_fuse_dialog"), "logged click");
+    }
+    void confirm() {
+        dialog.confirm.click(null, 0);
+        onRapidCompatibilityAction();
+        dialog.confirm.click(null, 0);
+        check(executor.jobs.size() == 1 && !rapidCompatibilityAction.enabled, "one reset only");
+        executor.run();
+    }
+    void success() {
+        String prior = rapidSession == null ? "" : rapidSession.id;
+        openDialog();
+        confirm();
+        check(resets == 1 && !fused && "cleared|attempts=0".equals(diag), "cleared");
+        check(rapidSession.state == State.PREFLIGHT && !prior.equals(rapidSession.id), "fresh test");
+        executor.run();
+        check(rapidSession.state == State.WAIT_LEFT && preflights == 1 && captures == 1,
+                "retest from left shoulder");
+        check(!rapidCompatibilityReady() && config.get("token").isEmpty(), "no automatic grant");
+        check(events.contains("rapid_fuse_retest") && Collections.frequency(events, "rapid_action_click") == 1,
+                "retest is not an extra click");
+    }
+    public static void main(String[] args) {
+        RapidFireNativeLayout.present = true;
+        for (long age : new long[]{1000, 637377, 86400000}) {
+            for (String diag : new String[]{"", "unknown|attempts=-1", "ready|attempts=0",
+                    "cleared|attempts=0", "fused|attempts=3"}) {
+                TestRapidFuseActions page = new TestRapidFuseActions(State.FUSED, age, diag);
+                page.success();
+                check(events.contains("rapid_fuse_session_only") == !diag.startsWith("fused"),
+                        "session mismatch detection");
+            }
+        }
+        for (State state : new State[]{null, State.WAIT_LEFT, State.FAILED}) {
+            new TestRapidFuseActions(state, 637377, "fused|attempts=3").success();
+            check(events.contains("rapid_fuse_diagnostic_only"), "diagnostic overrides expired test");
+        }
+        TestRapidFuseActions page = new TestRapidFuseActions(State.FUSED, 1000, "");
+        page.config.put("token", Token.issue(page.rapidFingerprint, 10, 20, 30, 11, 21, 31, 1).serialize());
+        page.refreshRapidCompatibilityUi();
+        check(!page.rapidCompatibilityReady(), "old token cannot override fuse");
+        page.openDialog();
+        page.dialog.cancel.click(null, 0);
+        check(page.executor.jobs.isEmpty() && page.fused && events.contains("rapid_fuse_cancel"),
+                "cancel keeps locked");
+        page.config.fail = true;
+        page.openDialog();
+        page.confirm();
+        check(page.fused && page.resets == 0 && page.preflights == 0 && page.toast != null
+                && events.contains("rapid_fuse_save_failed"), "failed save never releases fuse");
+
+        page = new TestRapidFuseActions(State.FUSED, 1000, "unknown");
+        page.resetFails = true;
+        page.openDialog();
+        page.confirm();
+        check(page.fused && page.resets == 1 && page.preflights == 0 && page.toast != null
+                && "unknown".equals(page.diag) && events.contains("rapid_fuse_reset_failed"),
+                "failed durable reset keeps locked");
+        check(page.rapidCompatibilityAction.enabled && page.executor.jobs.isEmpty(), "can retry");
+        page.resetFails = false;
+        page.onRapidCompatibilityAction();
+        page.confirm();
+        page.executor.run();
+        check(page.resets == 2 && page.captures == 1, "retry succeeds");
+
+        page = new TestRapidFuseActions(State.FUSED, 1000, "");
+        page.openDialog();
+        page.dialog.confirm.click(null, 0);
+        page.rapidPagePaused = true;
+        page.executor.run();
+        check(page.preflights == 0 && page.executor.jobs.isEmpty()
+                && events.contains("rapid_fuse_retest_deferred"), "do not capture in background");
+
+        page = new TestRapidFuseActions(State.FAILED, 1000, "");
+        page.onRapidCompatibilityAction();
+        page.executor.run();
+        check(page.rapidSession.state == State.FUSED && page.captures == 0
+                && events.contains("rapid_preflight_fused"), "durable preflight detects lock");
+        page.onRapidCompatibilityAction();
+        page.confirm();
+        page.config.fail = true;
+        page.executor.run();
+        check(page.rapidSession.state == State.FAILED && page.captures == 0
+                && events.contains("rapid_preflight_save_failed"), "cannot test unsaved preflight");
+        System.out.println("PASS rapid fuse actions: " + checks + " checks");
+    }
+}

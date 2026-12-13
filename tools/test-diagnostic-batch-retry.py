@@ -142,6 +142,18 @@ public final class TestDiagnosticBatchRetry {
   yes(bounded.chars<=2*1024*1024&&bounded.snapshots.size()==9,"bound cumulative snapshot characters during export");
   TelemetryCapture.clear();
   yes(TelemetryCapture.finish(bounded).isEmpty(),"clearing history invalidates outstanding collection");
+  Bundle feedback=request("feedback:1",9000);
+  long now=System.currentTimeMillis();
+  feedback.putString("snapshot",new JSONObject().put("pid",Binder.pid).put("moduleLoadedElapsed",9000)
+      .put("process","private.host").put("moduleVersion","2.0.0-alpha1-test20958").toString());
+  JSONArray codes=new JSONArray();
+  for(String value:new String[]{now+" AI scan_rejected",now+" AI scan_rejected private",now+" AI unknown","1 AI match"})
+   codes.put(new JSONObject().put("feature","FEEDBACK").put("value",value).put("level","secret"));
+  feedback.putString("events",codes.toString());
+  int base=BoundedLog.lines.size();
+  yes(DiagnosticStore.record(context,feedback).getBoolean("ok")&&BoundedLog.lines.size()==base+1
+      &&BoundedLog.lines.get(base).equals(now+" AI scan_rejected 20958"),"only allowlisted event plus build stored");
+  yes(DiagnosticStore.record(context,feedback).getBoolean("duplicateBatch")&&BoundedLog.lines.size()==base+1,"feedback retry is idempotent");
   bounded=TelemetryCapture.begin();host.remove("sample");
   for(int i=0;i<100;i++)TelemetryCapture.record(host.put("pid",i+1),"new-host",bounded.token);
   yes(bounded.snapshots.size()==64,"small snapshots cannot exceed process limit");
@@ -160,6 +172,6 @@ with tempfile.TemporaryDirectory(prefix='duo-diagnostic-batch-') as folder:
         path.write_text(text, encoding='utf-8')
         sources.append(path)
     main = ROOT / 'android/app/src/main/java/ls/augment/com'
-    sources += [main / 'DiagnosticStore.java', main / 'TelemetryCapture.java', main / 'ShoulderSwitchLogPolicy.java', main / 'AtomicWorkbenchLogPolicy.java']
+    sources += [main / 'FeedbackEvents.java', main / 'DiagnosticStore.java', main / 'TelemetryCapture.java', main / 'ShoulderSwitchLogPolicy.java', main / 'AtomicWorkbenchLogPolicy.java']
     subprocess.run([str(args.java_home/'bin/javac.exe'), '-encoding', 'UTF-8', '--release', '17', '-cp', str(args.json_jar), '-d', str(work), *map(str, sources)], check=True)
     subprocess.run([str(args.java_home/'bin/java.exe'), '-cp', str(work)+os.pathsep+str(args.json_jar), 'ls.augment.com.TestDiagnosticBatchRetry'], check=True, timeout=30)

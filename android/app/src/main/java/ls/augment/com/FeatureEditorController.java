@@ -50,6 +50,7 @@ final class FeatureEditorController extends NativeEditorController {
     static final String MODULE_RAPID_COMPATIBILITY = "rapid_compatibility";
     static final String MODULE_AI_TRIGGER = "ai_trigger";
     static final String MODULE_COMBO_SPEED = "combo_speed";
+    static final String MODULE_LIQUID_CONTROL = "liquid_control";
     static final String MODULE_FAN_CONTROL = "fan_control";
     static final String MODULE_FREEFORM = "freeform";
     static final String MODULE_FREEFORM_RULES = "freeform_rules";
@@ -95,6 +96,9 @@ final class FeatureEditorController extends NativeEditorController {
     private ImageButton rapidExpand;
     private boolean rapidFeatureUnlocked;
     private TextView fanMeasurementSummary;
+    private TextView liquidNotice;
+    private Button liquidFallback;
+    private String liquidCapability;
     private TextView fanUnavailable;
     private Button fanMeasure;
     private boolean fanLevelsAvailable;
@@ -117,6 +121,7 @@ final class FeatureEditorController extends NativeEditorController {
     private boolean rapidFingerprintLoading;
     private boolean rapidAutoContinueAttempted;
     private boolean rapidDisablePersistPending;
+    private boolean rapidFuseResetPending;
     private long changeGeneration;
     private long queuedGeneration=-1;
     private volatile String rapidFingerprint;
@@ -136,7 +141,7 @@ final class FeatureEditorController extends NativeEditorController {
     private final Runnable statusPoll = new Runnable() {
         @Override public void run() {
             if ((!isStatusModule() && !MODULE_AUDIO_GAIN.equals(section) && !MODULE_FAN_CONTROL.equals(section)
-                    && !isRapidModule()) || isFinishing() || isDestroyed() || rapidPagePaused) return;
+                    && !MODULE_LIQUID_CONTROL.equals(section) && !isRapidModule()) || isFinishing() || isDestroyed() || rapidPagePaused) return;
             if (isStatusModule()) refreshStatusIconControls();
             renderRuntimeStatus();
             if (isRapidModule()) refreshRapidCompatibilityUi();
@@ -264,6 +269,7 @@ final class FeatureEditorController extends NativeEditorController {
             case MODULE_RAPID_COMPATIBILITY: buildRapidCompatibility(); break;
             case MODULE_AI_TRIGGER: buildAiTrigger(); break;
             case MODULE_COMBO_SPEED: buildComboSpeed(); break;
+            case MODULE_LIQUID_CONTROL: buildLiquidControl(); break;
             case MODULE_FAN_CONTROL: buildFanControl(); break;
             case MODULE_FREEFORM: case MODULE_FREEFORM_RULES: case MODULE_FREEFORM_LIMITS: buildFreeform(); break;
             case MODULE_AUDIO_GAIN: buildAudioGain(); break;
@@ -370,7 +376,7 @@ final class FeatureEditorController extends NativeEditorController {
     private boolean rapidCompatibilityReady(){
         RapidFireCompatibility.Token token=RapidFireCompatibility.Token.parse(config.get(AppConfig.TGK_RAPID_FIRE_COMPAT_TOKEN));
         return rapidFingerprint!=null&&token!=null&&token.validFor(rapidFingerprint)
-                &&!diagnostic("ls_augment_tgk_rapid_fire_fuse_state").startsWith("fused");
+                && !rapidFuseActive(rapidSession, false);
     }
 
     private void updateRapidFeatureUi(boolean unlocked) {
@@ -406,12 +412,27 @@ final class FeatureEditorController extends NativeEditorController {
                 rapidSession = session != null && session.validFor(fingerprint) ? session : null;
                 refreshRapidCompatibilityUi();
                 if (MODULE_RAPID_COMPATIBILITY.equals(section)&&!rapidPagePaused&&!rapidAutoContinueAttempted && rapidSession != null
-                        && rapidSession.state == RapidFireCompatibility.State.NEEDS_RESTART) {
+                        && rapidSession.state == RapidFireCompatibility.State.NEEDS_RESTART
+                        && !rapidFuseActive(rapidSession, false)) {
                     rapidAutoContinueAttempted = true;
                     runRapidPreflight(rapidSession);
                 }
             });
         });
+    }
+
+    // The system hook publishes diagnostics independently of the persisted preflight result.
+    // Either signal keeps the feature locked until an explicit, successful reset.
+    private boolean rapidFuseActive(RapidFireCompatibility.Session session, boolean clicked) {
+        if (rapidFuseResetPending) return true;
+        boolean sessionFused = session != null && session.validFor(rapidFingerprint)
+                && session.state == RapidFireCompatibility.State.FUSED;
+        boolean reportedFused = diagnostic("ls_augment_tgk_rapid_fire_fuse_state").startsWith("fused");
+        if (clicked && sessionFused != reportedFused) {
+            if (sessionFused) FeedbackStages.recordRapid("rapid_fuse_session_only");
+            else FeedbackStages.recordRapid("rapid_fuse_diagnostic_only");
+        }
+        return sessionFused || reportedFused;
     }
 
     private void refreshRapidCompatibilityUi() {
@@ -431,13 +452,13 @@ final class FeatureEditorController extends NativeEditorController {
             storedSession = null;
         }
         RapidFireCompatibility.Session memorySession = rapidSession;
-        RapidFireCompatibility.Session session = memorySession != null
+        RapidFireCompatibility.Session session = memorySession != null && memorySession.validFor(rapidFingerprint)
                 && (storedSession == null || memorySession.createdAt >= storedSession.createdAt)
                 ? memorySession : storedSession;
         rapidSession = session;
         RapidFireCompatibility.Token token = RapidFireCompatibility.Token.parse(
                 config.get(AppConfig.TGK_RAPID_FIRE_COMPAT_TOKEN));
-        boolean fused = diagnostic("ls_augment_tgk_rapid_fire_fuse_state").startsWith("fused");
+        boolean fused = rapidFuseActive(session, false);
         boolean unlocked = !fused && token != null && token.validFor(rapidFingerprint);
         Switch rapid = switches.get(AppConfig.TGK_RAPID_FIRE_ENABLED);
         if (rapid != null) {
@@ -456,8 +477,8 @@ final class FeatureEditorController extends NativeEditorController {
         RapidFireCompatibility.State state = fused ? RapidFireCompatibility.State.FUSED
                 : unlocked ? RapidFireCompatibility.State.PASSED
                 : session == null ? RapidFireCompatibility.State.UNTESTED : session.state;
-        boolean expired = !unlocked && session != null && session.isExpired(System.currentTimeMillis());
-        if (expired && rapidCaptureInFlight) stopRapidCapture();
+        boolean expired = !fused && !unlocked && session != null && session.isExpired(System.currentTimeMillis());
+        if ((expired || fused) && rapidCaptureInFlight) stopRapidCapture();
         if (expired) state = RapidFireCompatibility.State.FAILED;
         boolean capturing = !expired && rapidCaptureInFlight && session != null
                 && session.id.equals(rapidCaptureSessionId)
@@ -515,7 +536,7 @@ final class FeatureEditorController extends NativeEditorController {
                 action = "重新进行兼容性测试";
                 break;
             case FUSED:
-                text = "连续三次未稳定启动，原生极速连点已熔断。清除后仍必须重新测试。";
+                text = "极速连点安全锁已生效。清除后仍必须重新测试。";
                 action = "确认清除熔断";
                 break;
             case FAILED:
@@ -537,34 +558,26 @@ final class FeatureEditorController extends NativeEditorController {
                         || state == RapidFireCompatibility.State.FUSED ? ui.danger : ui.muted);
         rapidCompatibilityAction.setText(action);
         ui.setButtonEnabled(rapidCompatibilityAction,
-                state != RapidFireCompatibility.State.PREFLIGHT);
-        rapidCompatibilityCancel.setVisibility(session != null && session.active(
+                !rapidFuseResetPending && state != RapidFireCompatibility.State.PREFLIGHT);
+        rapidCompatibilityCancel.setVisibility(!fused && session != null && session.active(
                 System.currentTimeMillis()) ? View.VISIBLE : View.GONE);
     }
 
     private void onRapidCompatibilityAction() {
-        if (!MODULE_RAPID_COMPATIBILITY.equals(section)||rapidPagePaused||isDestroyed()||isFinishing()||rapidCaptureInFlight) return;
+        if (!MODULE_RAPID_COMPATIBILITY.equals(section) || rapidPagePaused || isDestroyed()
+                || isFinishing() || rapidCaptureInFlight || rapidFuseResetPending) return;
+        FeedbackStages.recordRapid("rapid_action_click");
         RapidFireCompatibility.Session session = rapidSession;
         long now = System.currentTimeMillis();
         RapidFireCompatibility.State state = session == null
                 ? RapidFireCompatibility.State.UNTESTED : session.state;
-        if (diagnostic("ls_augment_tgk_rapid_fire_fuse_state").startsWith("fused")) {
+        if (rapidFuseActive(session, true)) {
             clearRapidFuse();
         } else if (session == null || session.isExpired(now)
                 || state == RapidFireCompatibility.State.UNTESTED
                 || state == RapidFireCompatibility.State.FAILED
                 || state == RapidFireCompatibility.State.PASSED) {
-            stopRapidCapture();
-            rapidCaptureFeedback = null;
-            RapidFireCompatibility.Session created = RapidFireCompatibility.Session.start(
-                    rapidFingerprint, now);
-            if (created == null) {
-                toast("无法建立兼容性测试会话，请重新进入此页面");
-                return;
-            }
-            rapidSession = created;
-            refreshRapidCompatibilityUi();
-            runRapidPreflight(created);
+            startRapidCompatibilityTest();
         } else if (state == RapidFireCompatibility.State.NEEDS_RESTART) {
             confirmRapidRestart();
         } else if (state == RapidFireCompatibility.State.WAIT_LEFT) {
@@ -576,6 +589,19 @@ final class FeatureEditorController extends NativeEditorController {
         } else if (state == RapidFireCompatibility.State.VERIFYING) {
             finishRapidVerification(session);
         }
+    }
+
+    private void startRapidCompatibilityTest() {
+        stopRapidCapture();
+        rapidCaptureFeedback = null;
+        RapidFireCompatibility.Session created = RapidFireCompatibility.Session.start(
+                rapidFingerprint, System.currentTimeMillis());
+        if (created == null) {
+            toast("无法建立兼容性测试会话，请重新进入此页面");
+            return;
+        }
+        rapidSession = created;
+        runRapidPreflight(created);
     }
 
     private void persistRapidDisabled() {
@@ -609,6 +635,7 @@ final class FeatureEditorController extends NativeEditorController {
                 result = RapidFireCompatibility.State.FAILED;
             } else {
                 if (CrashFuseStore.isFused(this)) {
+                    FeedbackStages.recordRapid("rapid_preflight_fused");
                     result = RapidFireCompatibility.State.FUSED;
                 } else if (!rapidSystemHookIsCurrent()) {
                     result = RapidFireCompatibility.State.NEEDS_RESTART;
@@ -624,14 +651,18 @@ final class FeatureEditorController extends NativeEditorController {
                     String.valueOf(RapidFireCompatibility.TEST_CPS));
             if(preflightGeneration!=rapidCaptureGeneration||!isCurrentRapidSession(session))return;
             AppConfig.SaveResult saved = config.save(update);
+            if (!saved.success) FeedbackStages.recordRapid("rapid_preflight_save_failed");
             main.post(() -> {
                 if(isDestroyed()||isFinishing()||preflightGeneration!=rapidCaptureGeneration
                         ||!isCurrentRapidSession(session))return;
-                rapidSession = resolved;
+                rapidSession = saved.success || resolved.state == RapidFireCompatibility.State.FUSED
+                        ? resolved : resolved.withState(RapidFireCompatibility.State.FAILED,
+                                System.currentTimeMillis());
                 if (!saved.success) toast(saved.message);
                 refreshRapidCompatibilityUi();
                 if (saved.success && resolved.state == RapidFireCompatibility.State.WAIT_LEFT
-                        && isCurrentRapidSession(resolved) && !isFinishing()) {
+                        && isCurrentRapidSession(resolved) && !isFinishing()
+                        && !rapidFuseActive(resolved, false)) {
                     main.postDelayed(() -> captureRapidPhysicalWithRoot(resolved, true), 250L);
                 }
             });
@@ -660,6 +691,7 @@ final class FeatureEditorController extends NativeEditorController {
             boolean left) {
         if (isFinishing() || isDestroyed() || rapidPagePaused
                 || rapidCaptureInFlight || session == null || !isCurrentRapidSession(session)
+                || rapidFuseActive(session, false)
                 || session.isExpired(System.currentTimeMillis())
                 || (left && session.state != RapidFireCompatibility.State.WAIT_LEFT)
                 || (!left && session.state != RapidFireCompatibility.State.WAIT_RIGHT)) return;
@@ -987,37 +1019,66 @@ final class FeatureEditorController extends NativeEditorController {
     }
 
     private void clearRapidFuse() {
+        FeedbackStages.recordRapid("rapid_fuse_dialog");
         AppDialogs.builder(this)
                 .setTitle("清除极速连点熔断")
                 .setMessage("仅清除故障锁，不会开启功能；清除后必须重新完成双侧测试。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("清除并重测", (dialog, which) -> executor.execute(() -> {
-                    boolean clear = CrashFuseStore.reset(this);
-                    AppConfig.SaveResult reset = new AppConfig.SaveResult(false,
-                            "未清除兼容配置");
-                    if (clear) {
-                        LinkedHashMap<String, String> update = new LinkedHashMap<>();
-                        update.put(AppConfig.TGK_RAPID_FIRE_ENABLED, "0");
-                        update.put(AppConfig.TGK_RAPID_FIRE_COMPAT_TOKEN, "");
-                        update.put(AppConfig.TGK_RAPID_FIRE_TEST_SESSION, "");
-                        reset = config.save(update);
-                        if (reset.success) {
-                            getSharedPreferences(AppConfig.DIAGNOSTICS, 0).edit()
-                                    .putString("ls_augment_tgk_rapid_fire_fuse_state",
-                                            "cleared|attempts=0")
-                                    .apply();
-                        }
-                    }
-                    AppConfig.SaveResult finalReset = reset;
-                    main.post(() -> {
-                        if (!clear) toast("清除安全锁失败，请检查 Root 授权");
-                        else if (!finalReset.success) toast(finalReset.message);
-                        else {
-                            rapidSession = null;
-                            onRapidCompatibilityAction();
-                        }
-                    });
-                })).show();
+                .setNegativeButton("取消", (dialog, which) -> FeedbackStages.recordRapid("rapid_fuse_cancel"))
+                .setOnCancelListener(dialog -> FeedbackStages.recordRapid("rapid_fuse_cancel"))
+                .setPositiveButton("清除并重测", (dialog, which) -> confirmRapidFuseReset())
+                .show();
+    }
+
+    private void confirmRapidFuseReset() {
+        if (rapidFuseResetPending || rapidPagePaused || isDestroyed() || isFinishing()
+                || executor.isShutdown() || ResetWriteFence.stale(editorResetGeneration)
+                || !rapidFuseActive(rapidSession, false)) return;
+        FeedbackStages.recordRapid("rapid_fuse_confirm");
+        rapidFuseResetPending = true;
+        stopRapidCapture();
+        refreshRapidCompatibilityUi();
+        executor.execute(() -> {
+            String failure = resetRapidFuse();
+            main.post(() -> {
+                rapidFuseResetPending = false;
+                if (failure == null) rapidSession = null;
+                if (isDestroyed() || isFinishing() || rapidPagePaused
+                        || ResetWriteFence.stale(editorResetGeneration)) {
+                    if (failure == null) FeedbackStages.recordRapid("rapid_fuse_retest_deferred");
+                    return;
+                }
+                if (failure != null) {
+                    toast(failure);
+                    refreshRapidCompatibilityUi();
+                    return;
+                }
+                FeedbackStages.recordRapid("rapid_fuse_retest");
+                startRapidCompatibilityTest();
+            });
+        });
+    }
+
+    private String resetRapidFuse() {
+        // Retire the old certificate and switch before releasing the durable safety lock.
+        LinkedHashMap<String, String> update = new LinkedHashMap<>();
+        update.put(AppConfig.TGK_RAPID_FIRE_ENABLED, "0");
+        update.put(AppConfig.TGK_RAPID_FIRE_COMPAT_TOKEN, "");
+        update.put(AppConfig.TGK_RAPID_FIRE_TEST_SESSION, "");
+        AppConfig.SaveResult saved = config.save(update);
+        if (!saved.success) {
+            FeedbackStages.recordRapid("rapid_fuse_save_failed");
+            return saved.message;
+        }
+        FeedbackStages.recordRapid("rapid_fuse_save_ok");
+        if (ResetWriteFence.stale(editorResetGeneration) || !CrashFuseStore.reset(this)) {
+            FeedbackStages.recordRapid("rapid_fuse_reset_failed");
+            return "清除安全锁失败，请重试";
+        }
+        FeedbackStages.recordRapid("rapid_fuse_reset_ok");
+        getSharedPreferences(AppConfig.DIAGNOSTICS, 0).edit()
+                .putString("ls_augment_tgk_rapid_fire_fuse_state", "cleared|attempts=0")
+                .apply();
+        return null;
     }
 
     private void buildAiTrigger() {
@@ -1033,6 +1094,85 @@ final class FeatureEditorController extends NativeEditorController {
     private void buildComboSpeed() {
         LinearLayout card=featureCard(AppConfig.COMBO_SPEED_ENABLED,"一键连招速度","保留原始录制，修改后下一次播放使用新倍率。");
         addSlider(settingsBody(card,AppConfig.COMBO_SPEED_ENABLED),AppConfig.COMBO_SPEED_RATE,"播放倍率（×）",1,10,false);
+    }
+
+    private void buildLiquidControl() {
+        String key=ConfigSchema.LIQUID_FIXED_ENABLED;
+        LinearLayout card=featureCard(key,"固定液冷档位",
+                "只调整运行中的液冷流速，启停跟随原厂。原厂临时加速期间暂停固定，关闭固定后恢复原厂当前档位。"
+                +"极限档使用已核验驱动的最高流速指令，不修改泵频率。");
+        LinearLayout body=settingsBody(card,key,0);
+        body.addView(ui.featureTitle("液冷档位","慢、中、快采用原厂控制器的流速映射。极限档由红魔Duo提供，需先核验本机驱动。"),ui.wrap());
+        Choice level=new Choice(ConfigSchema.LIQUID_FIXED_LEVEL);
+        choices.put(level.key,level);
+        level.selector=ui.choiceSpinner("液冷档位");
+        level.selector.setContentDescription("液冷档位");
+        body.addView(level.selector,ui.wrap());
+        level.selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+            public void onNothingSelected(android.widget.AdapterView<?> parent){}
+            public void onItemSelected(android.widget.AdapterView<?> parent,View view,int index,long id){
+                if(loading||index!=level.selector.getSelectedItemPosition()||!level.selector.isEnabled()
+                        ||!switches.get(key).isChecked()||String.valueOf(index+1).equals(level.selected))return;
+                if(index+1==LiquidCoolingPolicy.EXTREME&&!"maximum".equals(liquidStatus())){
+                    level.select(level.selected);
+                    toast("当前驱动尚未核验，无法启用极限档");
+                    return;
+                }
+                level.select(String.valueOf(index+1));
+                markDirty();
+                refreshLiquidAvailability();
+            }
+        });
+        liquidNotice=ui.text("",12,ui.muted,false);
+        card.addView(liquidNotice,ui.margins(0,4,0,8));
+        liquidFallback=ui.textButton("将保存的档位改为快档");
+        liquidFallback.setOnClickListener(v->{level.select("3");markDirty();refreshLiquidAvailability();});
+        card.addView(liquidFallback,ui.wrap());
+        switches.get(key).setOnCheckedChangeListener((button,checked)->{
+            if(loading)return;
+            markDirty();
+            refreshLiquidAvailability();
+        });
+        level.selected=config.get(level.key);
+        refreshLiquidAvailability();
+    }
+
+    private String liquidStatus(){
+        return LiquidCoolingPolicy.capability(config.diagnostic(LiquidCoolingPolicy.CAPABILITY),
+                BuildConfig.VERSION_CODE,RuntimeEnvironment.bootCount(this));
+    }
+
+    private void refreshLiquidAvailability(){
+        String capability=liquidStatus();
+        boolean maximum="maximum".equals(capability);
+        boolean available=maximum||"standard_unknown_driver".equals(capability)||"standard_proof_unavailable".equals(capability);
+        Switch control=switches.get(ConfigSchema.LIQUID_FIXED_ENABLED);
+        Choice level=choices.get(ConfigSchema.LIQUID_FIXED_LEVEL);
+        boolean suspended=!maximum&&"4".equals(level.selected);
+        int count=maximum||suspended?4:3;
+        if(!capability.equals(liquidCapability)||level.selector.getCount()!=count){
+            liquidCapability=capability;
+            String[] labels={"慢档","中档","快档",maximum?"极限档":"极限档（未生效）"};
+            level.selector.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,
+                    java.util.Arrays.copyOf(labels,count)));
+            level.select(level.selected);
+        }
+        control.setEnabled(control.isChecked()||available&&!suspended);
+        level.selector.setEnabled(available&&control.isChecked());
+        liquidFallback.setVisibility(available&&suspended&&!control.isChecked()?View.VISIBLE:View.GONE);
+        String reason="";
+        if(!available)reason=switch(capability){
+            case "no_pump" -> "未检测到原厂液冷泵，当前设备无法固定档位。";
+            case "contract_missing","controller_missing","mapping_unknown","mapping_changed" -> "原厂液冷接口或档位映射未匹配，已保留原厂控制。";
+            case "enable_unreadable","speed_unreadable" -> "无法读取液冷泵状态或流速，已保留原厂控制。";
+            case "checking" -> "正在核验本机液冷驱动…";
+            case "","waiting" -> "尚未收到液冷控制器的检测结果。请确认风扇作用域已启用，更新后需重启该作用域。";
+            default -> "液冷校验失败，已停止固定。请在模块页导出日志排查。";
+        };
+        else if(!maximum)reason=suspended?"已保存的极限档暂不可用，当前跟随原厂。":"未核验此驱动的流速上限，仅开放原厂档位。";
+        liquidNotice.setText(reason);
+        liquidNotice.setVisibility(reason.isEmpty()?View.GONE:View.VISIBLE);
+        for(UiKit.Fold fold:folds)fold.sync(false);
     }
 
     private void buildFanControl() {
@@ -1811,7 +1951,8 @@ final class FeatureEditorController extends NativeEditorController {
             if (edited!=null) for (String key : edited) if (values.containsKey(key)&&fanSettingAvailable(key)) markFanEdited(key);
         }
         // Recreating an inline group must not write unchanged settings.
-        if((!embedded&&!isFreeformModule())||changed)markDirty();
+        if(MODULE_LIQUID_CONTROL.equals(section))refreshLiquidAvailability();
+        if((!embedded&&!isFreeformModule()&&!MODULE_LIQUID_CONTROL.equals(section))||changed)markDirty();
     }
 
     private void save(boolean automatic) {
@@ -1899,6 +2040,10 @@ final class FeatureEditorController extends NativeEditorController {
 
     private void renderRuntimeStatus() {
         String prefix;
+        if (MODULE_LIQUID_CONTROL.equals(section)) {
+            refreshLiquidAvailability();
+            return;
+        }
         if (MODULE_AUDIO_GAIN.equals(section)) {
             prefix = statusLine("音频增益", diagnostic("ls_augment_audio_gain_runtime"));
         } else if (MODULE_SIGNATURE_INSTALL.equals(section)) {
@@ -2077,6 +2222,7 @@ final class FeatureEditorController extends NativeEditorController {
             case MODULE_RAPID_COMPATIBILITY: return "兼容性测试";
             case MODULE_AI_TRIGGER: return "AI 触发器";
             case MODULE_COMBO_SPEED: return "一键连招速度";
+            case MODULE_LIQUID_CONTROL: return "液冷控制";
             case MODULE_FAN_CONTROL: return "风扇控制";
             case MODULE_FREEFORM: return "小窗增强";
             case MODULE_FREEFORM_RULES: return "跨应用跳转规则";
@@ -2104,6 +2250,7 @@ final class FeatureEditorController extends NativeEditorController {
             case MODULE_RAPID_COMPATIBILITY: return "完成双侧实体肩键测试后，可开启极速连点。";
             case MODULE_AI_TRIGGER: return "降低模板、点击队列与 YOLO 的等待间隔。";
             case MODULE_COMBO_SPEED: return "为游戏助手的一键连招设置播放倍率，不改原始录制。";
+            case MODULE_LIQUID_CONTROL: return "液冷启停跟随原厂。";
             case MODULE_FAN_CONTROL: return "固定一至五档，查看本机转速并增强风扇磁贴。";
             case MODULE_FREEFORM: return "解除小窗创建与最小化限制，并放行普通应用进入自由窗口。";
             case MODULE_AUDIO_GAIN: return "按输出设备设置媒体、铃声和闹钟的增益上限；超过 100% 会追加档位，增加总档数。";
@@ -2159,6 +2306,7 @@ final class FeatureEditorController extends NativeEditorController {
             case MODULE_COMBO_SPEED: return ScopeRestartDialog.GAMES;
             case MODULE_SUPER_RESOLUTION:
             case MODULE_DIABLO_COEXIST: return HookAppCatalog.restartScopeForRoute(section);
+            case MODULE_LIQUID_CONTROL:
             case MODULE_FAN_CONTROL: return ScopeRestartDialog.FAN;
             case MODULE_STATUS_LAYOUT:
             case MODULE_STATUS_CLOCK:
@@ -2226,10 +2374,16 @@ final class FeatureEditorController extends NativeEditorController {
         final String key;
         final LinkedHashMap<String, Button> values = new LinkedHashMap<>();
         String selected = "";
+        android.widget.Spinner selector;
 
         Choice(String key) { this.key = key; }
 
         void select(String value) {
+            if(selector!=null){
+                selected=value;
+                selector.setSelection(Integer.parseInt(value)-1);
+                return;
+            }
             String target = values.containsKey(value) ? value
                     : values.containsKey("center") ? "center"
                     : values.isEmpty() ? "" : values.keySet().iterator().next();

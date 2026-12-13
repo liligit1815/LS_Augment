@@ -170,6 +170,8 @@ public final class StatusBarClockFormatter {
                 return term.isEmpty() ? text : text + " " + term;
             }
             case 'e': return ChineseCalendarText.from(calendar).dayName();
+            case 'n': return ChineseCalendarText.from(calendar).monthBranch();
+            case 'J': return ChineseCalendarText.dayGanzhi(calendar, len > 1);
             case 't': return ChineseCalendarText.solarTerm(calendar);
             case 'I': return ChineseCalendarText.hourName(calendar, len > 1);
             case 'G': return "公元";

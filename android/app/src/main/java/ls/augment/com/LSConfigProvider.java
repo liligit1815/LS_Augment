@@ -208,14 +208,14 @@ public final class LSConfigProvider extends ContentProvider {
                 return PowerModeControl.reboot(arg);
             } finally { Binder.restoreCallingIdentity(identity); }
         }
-        if ("fan_driver_proof".equals(method)) {
+        if ("fan_driver_proof".equals(method) || "liquid_driver_proof".equals(method)) {
             int uid=Binder.getCallingUid();
             String[] packages=getContext().getPackageManager().getPackagesForUid(uid);
             if(arg!=null || extras!=null || uid/100000!=Process.myUid()/100000
                     || !"cn.nubia.fan".equals(getCallingPackage()) || packages==null
                     || !java.util.Arrays.asList(packages).contains("cn.nubia.fan"))return result;
             long identity=Binder.clearCallingIdentity();
-            try{return FanDriverProbe.read();}finally{Binder.restoreCallingIdentity(identity);}
+            try{return "liquid_driver_proof".equals(method)?LiquidCoolingProbe.read():FanDriverProbe.read();}finally{Binder.restoreCallingIdentity(identity);}
         }
         if ("fan_tile_read".equals(method) || "fan_tile_select".equals(method)) {
             int caller = Binder.getCallingUid();
@@ -290,7 +290,7 @@ public final class LSConfigProvider extends ContentProvider {
                     ||(!java.util.Arrays.asList(packages).contains("com.android.systemui")
                     &&!java.util.Arrays.asList(packages).contains("cn.nubia.gameassist"))))return result;
             long identity=Binder.clearCallingIdentity();
-            try{return HardwareTelemetry.read();}finally{Binder.restoreCallingIdentity(identity);}
+            try{return HardwareTelemetry.read("statusbar".equals(arg));}finally{Binder.restoreCallingIdentity(identity);}
         }
         if ("fan_measurement".equals(method) && extras != null) {
             int caller = Binder.getCallingUid();

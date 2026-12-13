@@ -44,7 +44,7 @@
     if (!bug) return;
 
     const fileName = 'RedMagicDuo-运行日志.zip';
-    const noteText = '提交时自动模块运行日志';
+    const noteText = '提交时可选择附带运行日志和功能状态码';
     let busy = false;
     let forward = false;
     let generation = 0;

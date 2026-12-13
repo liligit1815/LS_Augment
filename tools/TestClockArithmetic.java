@@ -26,6 +26,15 @@ public final class TestClockArithmetic {
             check(lines.valid&&lines.text.startsWith("10:55 上午 ")&&lines.text.endsWith("\n03:05"),"per-line duration and derived period");
             var bad=StatusBarClockFormatter.formatDetailed(time,Locale.US,true,false,false,false,"HH+999999999999999999999:mm","");
             check(!bad.valid&&!bad.error.isEmpty(),"overflow must fail visibly");
+            date.set(2026,8,8,23,59,0);
+            expect(date.getTimeInMillis(),"n NN J JJ I II 'J n'","申 丙申 酉 乙酉 子 丙子 J n");
+            expect(date.getTimeInMillis(),"HH:mm+1 J JJ II","00:00 戌 丙戌 戊子");
+            expect(date.getTimeInMillis(),"HH-24 JJ","23 甲申");
+            expect(date.getTimeInMillis(),"HH+1440 JJJ","23 乙酉");
+            date.set(2025,6,25,0,0,0);
+            expect(date.getTimeInMillis(),"N n NN","闰六 未 癸未");
+            date.set(2026,11,12,12,0,0);
+            expect(date.getTimeInMillis(),"n NN J JJ II","子 庚子 申 庚申 壬午");
             TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));date=Calendar.getInstance();date.clear();date.set(2026,2,8,1,30,0);
             expect(date.getTimeInMillis(),"HH+1:mm","03:30");
             check(StatusBarClockFormatter.needsSecondRefresh("HH-15:mm-10:ss"),"seconds scheduler retained");

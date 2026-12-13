@@ -28,20 +28,45 @@ public final class FeedbackLogProvider extends ContentProvider {
         synchronized (LogHistory.LOCK) {
             long cutoff = LogHistory.cutoff(context);
             String stages = FeedbackStages.since(cutoff);
+            long now = System.currentTimeMillis();
+            String events = recentEvents(context, cutoff, now);
             String crash = AppCrashDiagnostics.readForExport(context);
             Matcher match = FATAL.matcher(crash);
             boolean hasCrash = crash.contains("\nstatus=READ;") && match.find()
                     && Long.parseLong(match.group(1)) > cutoff;
-            if (stages.isEmpty() && !hasCrash) throw new IOException("暂无可附加的应用运行记录");
+            if (stages.isEmpty() && events.isEmpty() && !hasCrash) throw new IOException("暂无可附加的应用运行记录");
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
                 entry(zip, "environment.txt", "型号 " + Build.MODEL + "\n" + FeedbackForm.androidVersion()
                         + "\n系统 " + Build.DISPLAY + "\n红魔Duo " + BuildConfig.VERSION_NAME + "\n");
                 if (!stages.isEmpty()) entry(zip, "app_runtime.log", "本次主进程启动后的相对时间\n" + stages);
+                if (!events.isEmpty()) entry(zip, "feature_events.log",
+                        "最近一小时功能状态抽样（重复事件限频，缺少记录不代表没有发生）\n"
+                        + "export_wall_ms=" + now + "\nevent_wall_ms area code hook_build\n" + events);
                 if (hasCrash) entry(zip, "crash_trace.txt", "最近一次应用异常\n" + crash.substring(match.end()));
             }
             return bytes.toByteArray();
         }
+    }
+
+    private static String recentEvents(Context context, long cutoff, long now) {
+        File file = new File(context.getFilesDir(), FeedbackEvents.FILE);
+        StringBuilder result = new StringBuilder();
+        try {
+            if (Files.isSymbolicLink(file.toPath()) || !file.isFile()) return "";
+            String tail = new String(BoundedLog.tail(file, FeedbackEvents.MAX_BYTES), StandardCharsets.UTF_8);
+            // Ignore a torn last line and reject all fields outside the feedback protocol.
+            for (int start = 0, end; (end = tail.indexOf('\n', start)) >= 0; start = end + 1) {
+                if (end - start > 96) continue;
+                String line = tail.substring(start, end);
+                int split = line.lastIndexOf(' ');
+                if (split <= 0 || !FeedbackEvents.valid(line.substring(0, split), cutoff, now)) continue;
+                if (line.substring(split + 1).matches("unknown|[0-9]{1,9}")) result.append(line).append('\n');
+            }
+        } catch (IOException | SecurityException unavailable) {
+            // Optional evidence must never prevent submission of the existing crash and stage logs.
+        }
+        return result.toString();
     }
 
     private static void entry(ZipOutputStream zip, String name, String value) throws IOException {

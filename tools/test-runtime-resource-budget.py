@@ -31,12 +31,12 @@ members = '\n'.join(member(settings, signature) for signature in (
     'private static ConfigSnapshot providerSnapshot'))
 constants = '\n'.join(re.findall(
     r'private static final (?:int|long) (?:CACHE_MS|MAX_DIAGNOSTIC_CACHE|DIAGNOSTIC_RETRY_WINDOW_MS) = [^;]+;', settings))
-sampler = grid.split('            if(itemEnabled("cpu")||itemEnabled("gpu")){', 1)[1].split('            main.post(()->', 1)[0]
-sampler = 'if(itemEnabled("cpu")||itemEnabled("gpu")){' + sampler
+sampler = member(grid, 'void sample(Map<String,String> values,int tickEpoch)') + member(grid, 'void sampleNetwork(')
 assert 'FeatureSettings.addSnapshotListener(context' in audio
 
 HARNESS = r'''package ls.augment.com;
 import java.util.*;
+import ls.augment.com.hook.StatusBarMetricsFormatter;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 
@@ -70,7 +70,7 @@ public final class RuntimeResourceBudgetTest {
   static class ParseResult{ConfigSnapshot snapshot;String error="invalid";ParseResult(ConfigSnapshot value){snapshot=value;}}
   static class Reader{ConfigSnapshot verified=new ConfigSnapshot();ParseResult read(String raw){return new ParseResult("valid".equals(raw)?verified:null);}}
  }
- static final class HookTelemetry{static boolean detailEnabled(){return false;}static void event(String value){}}
+ static final class HookTelemetry{static boolean detailEnabled(){return false;}static void event(String value){}static void event(String a,String b){}}
  static final class FeatureSettings {
   // CONSTANTS
   static long cachedAt=SystemClock.now;static boolean verifiedSnapshot;
@@ -102,7 +102,7 @@ public final class RuntimeResourceBudgetTest {
   // MEMBERS
  }
  static final class TrafficStats {
-  static int reads;static long getTotalRxBytes(){reads++;return 10000;}
+  static int reads;static long rx=10000;static long getTotalRxBytes(){reads++;return rx;}
   static long getTotalTxBytes(){reads++;return 5000;}
  }
  static final class Metrics {
@@ -116,8 +116,13 @@ public final class RuntimeResourceBudgetTest {
   String temperatureLabel(String kind){return kind.equals("cpu")?"C:":"G:";}
   String metricNumber(String kind,double value){return String.valueOf(value);}
   String rate(long value){return String.valueOf(value);}int networkMode(){return 0;}
+  boolean thermal;int epoch,generation,metricsGeneration;
+  final Handler handler=new Handler(); Map<String,String> posted;
+  void publish(Map<String,String> values,int tickEpoch){posted=values;}
+  void temperatureState(Map<String,String> values,boolean hideUnits){}
+  // SAMPLER
   Map<String,String> sample(){Map<String,String> values=new LinkedHashMap<>();
-   // SAMPLER
+   thermal=itemEnabled("cpu")||itemEnabled("gpu");sample(values,epoch);
    return values;
   }
  }
@@ -197,6 +202,14 @@ public final class RuntimeResourceBudgetTest {
   check(auxiliary.size()<=1024&&auxiliary.containsKey("active"),"auxiliary timestamp history must be bounded and retain pending reads");
   Metrics network=new Metrics();network.enabled.add("network");var networkValues=network.sample();
   check(network.reads.isEmpty()&&network.context.hardwareReads==0&&networkValues.keySet().equals(Set.of("network"))&&TrafficStats.reads==2,"network-only display must do no battery/thermal I/O");
+  SystemClock.now+=998;
+  check(network.sample().isEmpty()&&network.handler.pending.size()==1,"early duplicate must not emit a false zero");
+  TrafficStats.rx+=3000;SystemClock.now+=3;network.handler.pending.iterator().next().run();
+  check(network.posted.get("network").endsWith("2997"),"retry uses actual elapsed time");
+  network.handler.pending.clear();network.posted=null;SystemClock.now+=999;network.sample();network.epoch++;
+  network.handler.pending.iterator().next().run();check(network.posted==null,"stale retry after sleep");
+  TrafficStats.rx=-1;check(network.sample().get("network").equals("—")&&network.previousTime==0,"unsupported traffic stats");
+  TrafficStats.rx=10000;
   Metrics current=new Metrics();current.enabled.add("current");TrafficStats.reads=0;var currentValues=current.sample();
   check(current.reads.equals(List.of("/sys/class/power_supply/battery/current_now"))&&TrafficStats.reads==0&&currentValues.get("current").equals("I:2000.0mA"),"current-only display must not read voltage/traffic");
   Metrics power=new Metrics();power.enabled.add("power");check(power.sample().get("power").equals("P:8.0W")&&power.reads.size()==2,"power still samples current and voltage");
@@ -215,7 +228,7 @@ public final class RuntimeResourceBudgetTest {
   for(int i=0;i<29;i++){SystemClock.now+=1000;sensors.temperature("cpu");}
   check(File.scans==scans+1,"missing thermal interfaces must not rescan sysfs each second");
   sensors.type="cpu-0";sensors.value=40200L;SystemClock.now+=1000;
-  check(sensors.temperature("cpu").equals("C:40.2°")&&File.scans==scans+2,"new sensor capability must be rediscovered after bounded delay");
+  check(sensors.temperature("cpu").equals("C:40.2")&&File.scans==scans+2,"new sensor capability must be rediscovered after bounded delay");
   sensors.value=null;check(sensors.temperature("cpu").equals("C:—")&&sensors.thermalPaths.isEmpty(),"removed thermal interface must discard its path");
   System.out.println("PASS runtime resource budgets: "+checks+" checks; config/retry/cache/metadata/sampling/audio");
  }
@@ -236,5 +249,5 @@ with tempfile.TemporaryDirectory(prefix='duo-resource-budget-') as folder:
     work = Path(folder)
     source = work / 'RuntimeResourceBudgetTest.java'
     source.write_text(code, encoding='utf-8')
-    subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '17', '-d', str(work), str(source), str(SRC/'ThermalTelemetry.java')], check=True)
+    subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '17', '-d', str(work), str(source), str(SRC/'ThermalTelemetry.java'),str(SRC/'hook/StatusBarMetricsFormatter.java')], check=True)
     subprocess.run(['java', '-cp', str(work), 'ls.augment.com.RuntimeResourceBudgetTest'], check=True, timeout=20)

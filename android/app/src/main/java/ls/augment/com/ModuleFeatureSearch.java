@@ -89,6 +89,8 @@ final class ModuleFeatureSearch {
             case "atomic_workbench":return "红魔Step 原子工作台 Van Step VANSTEP MiSTeP 状态栏横滑 原屏 原任务 主区 侧边 顶部 副工作区 完整预览 主副交换 整屏键盘 音乐 歌词 导航 快捷应用 任务恢复";
             case "competitive_key":return "竞技键 滑块 上推 下拉 指定app 静音 响铃 省电 自定义shell命令";
             case "ai_trigger":return "AI触发器 极速响应 模板 识图 点击冷却 游戏助手";
+            case "liquid_control":return "固定液冷档位 微泵 流速 极限档 液冷加速";
+            case "status_metrics":return "实时监控 刷新间隔 整秒 电流 功耗 功率 温度 网速";
             case "fan_control":return "散热风扇 固定转速 本机测量 息屏运转 磁贴";
             case "freeform_rules":return "游戏登录 微信 QQ 小窗 第三方应用跳转";
             case "freeform_limits":return "小窗数量上限 全应用支持 例外名单";

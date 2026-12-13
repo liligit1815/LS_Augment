@@ -89,6 +89,15 @@ public final class TestHookTelemetryDelivery{
   publish();JSONArray second=events(resolver);Set<String> values=new HashSet<>();for(int i=0;i<first.length();i++)values.add(first.getJSONObject(i).getString("value"));for(int i=0;i<second.length();i++)values.add(second.getJSONObject(i).getString("value"));
   yes(second.length()==128&&queue.isEmpty()&&values.size()==256,"accepted events drain once without duplicated replay");
   HookTelemetry.detail("AI","disabled private detail");HookTelemetry.detail("SHOULDER","disabled private detail");HookTelemetry.liftArc("OTHER","invalid level");yes(queue.isEmpty(),"disabled optional detail and invalid levels remain excluded");
+  HookTelemetry.event("CLOCK","wake_deferred");
+  HookTelemetry.event("CLOCK","wake_deferred");
+  HookTelemetry.event("AI","scan_rejected secret");
+  HookTelemetry.event("LYRICS","panel_ordinary");
+  yes(queue.size()==2,"only known status codes admitted, repeated event suppressed");
+  publish();JSONArray codes=events(resolver);
+  yes(codes.length()==2&&codes.getJSONObject(0).getString("feature").equals("FEEDBACK")
+     &&codes.getJSONObject(0).getString("value").endsWith(" CLOCK wake_deferred")
+     &&!codes.toString().contains("secret"),"status-only events travel through the existing writer");
   HookTelemetry.liftArc("WARN","x".repeat(3000));yes(queue.peek()[1].length()<2000&&queue.peek()[1].endsWith(" [TRUNCATED]"),"individual events remain bounded and marked");
   HookTelemetryObserver.Counter counter=new HookTelemetryObserver.Counter("test hook");
   @SuppressWarnings("unchecked") Map<String,HookTelemetryObserver.Counter> counters=(Map<String,HookTelemetryObserver.Counter>)field("counters");counters.put("test",counter);
@@ -223,7 +232,7 @@ with tempfile.TemporaryDirectory(prefix='duo-telemetry-delivery-') as folder:
         target.write_text(content, encoding='utf-8')
         files.append(target)
     main = ROOT/'android/app/src/main/java/ls/augment/com'
-    files += [main/'HookTargetRegistry.java', main/'ShoulderSwitchLogPolicy.java', main/'AtomicWorkbenchLogPolicy.java', main/'hook/HookTelemetry.java', main/'hook/HookTelemetryObserver.java']
+    files += [main/'FeedbackEvents.java', main/'HookTargetRegistry.java', main/'ShoulderSwitchLogPolicy.java', main/'AtomicWorkbenchLogPolicy.java', main/'hook/HookTelemetry.java', main/'hook/HookTelemetryObserver.java']
     cp = os.pathsep.join(map(str, [args.api_jar, args.json_jar]))
     subprocess.run([str(args.java_home/'bin/javac.exe'), '-encoding', 'UTF-8', '--release', '17', '-cp', cp, '-d', str(work), *map(str, files)], check=True)
     subprocess.run([str(args.java_home/'bin/java.exe'), '-cp', str(work)+os.pathsep+cp, 'ls.augment.com.hook.TestHookTelemetryDelivery'], check=True, timeout=30)

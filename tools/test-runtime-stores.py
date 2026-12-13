@@ -50,7 +50,8 @@ public class Bundle { private final java.util.Map<String,Object> data=new java.u
  public void putLong(String k,long v){data.put(k,v);} public long getLong(String k){Object v=data.get(k);return v instanceof Long?(Long)v:0;}
 } """,
     "android/os/Binder.java": """package android.os;
-public class Binder { public static int uid=12000,clears,restores;
+public class Binder { public static int uid=12000,pid=23987,clears,restores;
+ public static int getCallingPid(){return pid;}
  public static int getCallingUid(){return uid;} public static long clearCallingIdentity(){clears++;int old=uid;uid=Process.myUid();return old;}
  public static void restoreCallingIdentity(long old){restores++;uid=(int)old;} }
 """,
@@ -78,6 +79,23 @@ final class BuildConfig { static boolean DEBUG=true; }
 """,
     "ls/augment/com/HookTargetRegistry.java": """package ls.augment.com;
 final class HookTargetRegistry { static boolean contains(String name){return "com.android.systemui".equals(name);} }
+""",
+    # Snapshot decorations are independent of persistence. Check caller forwarding
+    # without creating a diagnostic capture or changing the store's reply.
+    "ls/augment/com/TelemetryCapture.java": """package ls.augment.com;
+import android.os.Binder;
+import android.os.Bundle;
+final class TelemetryCapture {
+ static void decorate(Bundle reply,int uid,int pid,String session){checkCaller(uid,pid);}
+ static void competitiveObservation(int uid,int pid,String session,Bundle capability){checkCaller(uid,pid);}
+ private static void checkCaller(int uid,int pid){
+  if(uid!=Binder.getCallingUid()||pid!=Binder.getCallingPid())
+   throw new AssertionError("runtime snapshot caller mismatch");
+ }
+}
+""",
+    "ls/augment/com/LiveDiagnosticValues.java": """package ls.augment.com;
+final class LiveDiagnosticValues { static void decorate(android.os.Bundle reply){} }
 """,
     "ls/augment/com/StartupDiagnostics.java": "package ls.augment.com;final class StartupDiagnostics {static final String CALL=\"startup_diagnostic\";}",
     "ls/augment/com/ResetWriteFence.java": "package ls.augment.com;final class ResetWriteFence {static boolean blocked(){return false;}}",

@@ -149,7 +149,7 @@ final class FeedbackAttachments {
         if (submitting != null || pending != null) { result.cancel(); return; }
         submitting = result;
         submitDialog = AppDialogs.builder(owner).setTitle("提交 Bug 反馈")
-                .setMessage("红魔Duo会自动附带本次运行阶段和可用的应用崩溃记录，上传到飞书。")
+                .setMessage("如选择附带日志，红魔Duo 会将设备与版本信息、本次运行阶段、最近一小时的功能状态码和可用的应用崩溃记录上传到飞书。")
                 .setPositiveButton("附带日志并提交", (d, i) -> generateForSubmission(result))
                 .setNeutralButton("仅提交反馈", (d, i) -> finishSubmission(result, "skip"))
                 .setNegativeButton("取消", (d, i) -> finishSubmission(result, null))

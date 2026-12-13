@@ -241,7 +241,17 @@ final class NativeDownloadControlHook {
             }catch(Exception error){report(module,"recovery_refresh_unavailable",error);try{publish(group,true);}catch(Exception ignored){}}
             if(changed)save();
         }
+        // The manager and grant belong to DownloadProvider in the current user.
+        // The module APK does not post this notification or request that permission.
+        @android.annotation.SuppressLint("NotificationPermission")
         void publish(Group group,boolean unknown)throws Exception{
+            if(!PACKAGE.equals(context.getPackageName())
+                    ||context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    !=android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ||!notifications.areNotificationsEnabled()){
+                shown.remove(group.token);
+                return;
+            }
             StringBuilder parts=new StringBuilder(unknown?"unknown":"paused");
             for(Task task:group.tasks)parts.append('|').append(task.id).append(':').append(task.title).append(':').append(task.bytes).append(':').append(task.total);
             String signature=parts.toString();

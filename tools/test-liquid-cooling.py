@@ -1,0 +1,196 @@
+"""Exercise the actual hook, controller reflection, activation and readback offline."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+src = root / "android/app/src/main/java/ls/augment/com"
+fixtures = {
+"android.content.Context": """
+public class Context {
+ public static boolean verified;
+ public Context getContentResolver(){return this;}
+ public android.os.Bundle call(android.net.Uri uri,String method,Object a,Object b){
+  if(!"liquid_driver_proof".equals(method))throw new AssertionError(method);
+  return new android.os.Bundle();
+ }
+}""",
+"android.os.Handler": """
+public class Handler {
+ static java.util.List<Runnable> tasks=new java.util.concurrent.CopyOnWriteArrayList<>();
+ public void post(Runnable task){task.run();}
+ public void postDelayed(Runnable task,int ms){tasks.add(task);}
+ public void removeCallbacks(Runnable task){tasks.remove(task);}
+ public Looper getLooper(){return Looper.myLooper();}
+ public static void drain(){for(Runnable task:tasks)if(tasks.remove(task))task.run();}
+}""",
+"android.os.Looper": "public class Looper {static Looper one=new Looper();public static Looper myLooper(){return one;}}",
+"android.os.Bundle": """public class Bundle {
+ public boolean getBoolean(String key){return android.content.Context.verified;}
+ public String getString(String key,String other){return other;}
+}""",
+"android.net.Uri": "public class Uri {public static Uri parse(String path){return new Uri();}}",
+"android.provider.Settings": """public class Settings {public static class Global {
+ public static String BOOT_COUNT="boot";public static int getInt(Object c,String k,int d){return 10;}
+}}""",
+"ls.augment.com.BuildConfig": "public class BuildConfig {public static final int VERSION_CODE=100;}",
+"ls.augment.com.ConfigSchema": """public class ConfigSchema {
+ public static String LIQUID_FIXED_ENABLED="on",LIQUID_FIXED_LEVEL="level";
+}""",
+"ls.augment.com.ConfigSnapshot": """public class ConfigSnapshot extends java.util.HashMap<String,String>{}""",
+"com.zte.cooling.common.util.NubiaFeature": """public class NubiaFeature {
+ public static boolean supported=true; public static boolean isSupportLiquidCooling(){return supported;}
+}""",
+"com.zte.cooling.common.util.Utils": """
+public class Utils {
+ public static String enable="0",speed="80";
+ public static int writes;
+ public static String readNodeValue(String p){return p.endsWith("enable")?enable:speed;}
+ public static void setNodeValue(String p,String value){
+  if(!p.equals("/proc/driver/micropump/speed"))throw new AssertionError(p);
+  writes++; speed=value;
+ }
+}""",
+"com.zte.liquidcooling.LiquidCoolingData": """public class LiquidCoolingData {
+ public static final String NODE_PATH_LIQUID_COOLING_MICROPUMP_ENABLE="/proc/driver/micropump/enable";
+ public static final String NODE_PATH_LIQUID_COOLING_MICROPUMP_SPEED="/proc/driver/micropump/speed";
+}""",
+"com.zte.liquidcooling.bean.LiquidCoolingState": """public class LiquidCoolingState {
+ public boolean turbo; public boolean isTurboModeEnable(){return turbo;}
+}""",
+"com.zte.liquidcooling.policy.LiquidCoolingControllerIml": """
+import com.zte.cooling.common.util.Utils;
+import com.zte.liquidcooling.bean.LiquidCoolingState;
+import ls.augment.com.hook.LiquidCases;
+public class LiquidCoolingControllerIml {
+ public android.content.Context mContext=new android.content.Context();
+ public android.os.Handler mHandler=new android.os.Handler();
+ public LiquidCoolingState mCurrentState=new LiquidCoolingState();
+ public String mCurrentFlowSpeed="fast";
+ public boolean mCurrentLiquidCoolingEnable,mLastLiquidCoolingEnable,mShutDown;
+ public boolean mismatch;
+ public void start(){}
+ private void updateLiquidCoolingState(){}
+ private String getCurrentFlowSpeedValue(String mode){
+  if(mCurrentState.turbo)return "90";
+  return "low".equals(mode)?(mismatch?"40":"60"):"mid".equals(mode)?"70":"80";
+ }
+ public void setFlowSpeed(){
+  String answer=LiquidCases.select(this,getCurrentFlowSpeedValue(mCurrentFlowSpeed));
+  Utils.setNodeValue("/proc/driver/micropump/speed",answer);
+ }
+ public void enable(boolean on){
+  mCurrentLiquidCoolingEnable=on;
+  if(on)setFlowSpeed();
+  mLastLiquidCoolingEnable=on;Utils.enable=on?"1":"0";
+ }
+}""",
+"ls.augment.com.hook.LiquidCases": """
+import android.content.Context;
+import com.zte.cooling.common.util.*;
+import com.zte.liquidcooling.policy.LiquidCoolingControllerIml;
+import ls.augment.com.*;
+import java.util.*;
+class FeatureSettings {
+ static ConfigSnapshot config=new ConfigSnapshot(); static Runnable listener;
+ static volatile String capability="",state="";
+ static Context from(Object ignored){return new Context();}
+ static void diagnostic(Context c,String key,String value){
+  if(key.equals(LiquidCoolingPolicy.CAPABILITY))capability=LiquidCoolingPolicy.capability(value,100,10);
+  else state=value;
+ }
+ static boolean addSnapshotListener(Context c,Runnable r){listener=r;return true;}
+ static void removeSnapshotListener(Runnable r){if(r==listener)listener=null;}
+ static ConfigSnapshot verifiedSnapshot(Context c){return config;}
+}
+class AugmentModule {
+ record Chain(Object getThisObject,Object answer){Object proceed(){return answer;}}
+ interface Interceptor {Object run(Chain chain);}
+ static Map<String,Interceptor> hooks=new HashMap<>();
+ String id;
+ void deoptimize(Object m){}
+ AugmentModule prepareFeatureHook(Object m,String name,boolean before){id=name;return this;}
+ Object intercept(Interceptor i){hooks.put(id,i);return i;}
+ void registerFeatureHook(Object o){}
+ void logFeatureInfo(String msg){}
+ void logFeatureError(String msg,Throwable t){}
+}
+public class LiquidCases {
+ static int checks;
+ static void eq(Object actual,Object expected){
+  checks++;if(!Objects.equals(actual,expected))throw new AssertionError(checks+" "+actual+" != "+expected);
+ }
+ static class Child extends LiquidCoolingControllerIml{}
+ static class Shadow extends Child{public int mHandler;}
+ static class Missing {}
+ static class Bad {public int setFlowSpeed(){return 0;}}
+ public static String select(Object c,String value){
+  return (String)AugmentModule.hooks.get("liquid.flow_speed").run(new AugmentModule.Chain(c,value));
+ }
+ static void attach(Object c){AugmentModule.hooks.get("liquid.controller_start").run(new AugmentModule.Chain(c,null));}
+ static void save(boolean on,int level){
+  FeatureSettings.config.put("on",on?"1":"0");FeatureSettings.config.put("level",""+level);
+  if(FeatureSettings.listener!=null)FeatureSettings.listener.run();
+ }
+ static void waitFor(String state)throws Exception{
+  for(int n=0;n<200&&!state.equals(FeatureSettings.capability);n++)Thread.sleep(5);
+  eq(FeatureSettings.capability,state);
+ }
+ public static void main(String[] args)throws Exception{
+  String id="040000001400000003000000474e55003e3e001fa61202be18ba3b7379dd0cd2ca77de69";
+  String sha="1c9899c6c5ced65fa84fc6d81cadbcf53b68c5f96cfc48f03c3bb2c8cae6e940";
+  String id16="040000001400000003000000474e55007b54f81e2f849488acd670b94056b4804d0955b0";
+  String sha16="d69c7064b850493998d0a203fc6f34c4455ae02e1d7939965dcb5e38aac92e2b";
+  eq(LiquidCoolingPolicy.verifiedDriver(id+"\\n"+sha),true);
+  eq(LiquidCoolingPolicy.verifiedDriver(id16+"\\n"+sha+"\\n"+sha16),true);
+  eq(LiquidCoolingPolicy.verifiedDriver(id+"\\n"+sha16),false);
+  eq(LiquidCoolingPolicy.verifiedDriver("unknown\\n"+sha),false);
+  eq(LiquidCoolingPolicy.verifiedDriver(""),false);
+  eq(LiquidCoolingPolicy.capability("100/9/maximum",100,10),"");
+  eq(LiquidCoolingPolicy.capability("99/10/maximum",100,10),"");
+  eq(LiquidCoolingPolicy.matches("70","68",true),true);
+  eq(LiquidCoolingPolicy.matches("70","68",false),false);
+  eq(LiquidCoolingPolicy.target(5,true),"");
+  eq(FanMembers.method(Child.class,"start",void.class,false).getDeclaringClass(),LiquidCoolingControllerIml.class);
+  try{FanMembers.field(Shadow.class,"mHandler",android.os.Handler.class);throw new AssertionError();}catch(NoSuchFieldException expected){checks++;}
+  for(Class<?> invalid:List.of(Bad.class,Missing.class))try{
+   FanMembers.method(invalid,"setFlowSpeed",void.class,false);throw new AssertionError();
+  }catch(NoSuchMethodException expected){checks++;}
+  var module=new AugmentModule();ClassLoader loader=LiquidCases.class.getClassLoader();
+  NubiaFeature.supported=false;
+  eq(LiquidCoolingHook.install(module,loader),0);eq(FeatureSettings.capability,"no_pump");eq(Utils.writes,0);
+  NubiaFeature.supported=true;
+  eq(LiquidCoolingHook.install(module,loader),2);
+  var bad=new Child();bad.mismatch=true;attach(bad);eq(FeatureSettings.capability,"mapping_unknown");
+  var old=new LiquidCoolingControllerIml();attach(old);waitFor("standard_proof_unavailable");
+  save(true,4);eq(Utils.writes,0);old.enable(true);eq(Utils.speed,"80");
+  save(true,1);eq(Utils.speed,"60");old.enable(false);int off=Utils.writes;
+  save(true,3);save(false,3);eq(Utils.writes,off);eq(Utils.enable,"0");
+  Context.verified=true;var c=new Child();attach(c);waitFor("maximum");
+  save(true,4);eq(Utils.writes,off);c.enable(true);eq(Utils.speed,"90");
+  android.os.Handler.drain();eq(FeatureSettings.state,"confirmed_speed=90");
+  for(int i=1;i<=4;i++){save(true,i);eq(Utils.speed,""+(50+i*10));}
+  c.mCurrentFlowSpeed="low";c.setFlowSpeed();eq(Utils.speed,"90");
+  save(false,4);eq(Utils.speed,"60");eq(Utils.enable,"1");
+  save(true,2);eq(Utils.speed,"70");c.mCurrentState.turbo=true;c.setFlowSpeed();eq(Utils.speed,"90");
+  save(true,3);eq(Utils.speed,"90");c.mCurrentState.turbo=false;c.setFlowSpeed();eq(Utils.speed,"80");
+  c.mShutDown=true;int stop=Utils.writes;save(true,1);eq(Utils.writes,stop);
+  c.mShutDown=false;save(true,4);eq(Utils.speed,"90");
+  Utils.speed="17";android.os.Handler.drain();eq(FeatureSettings.capability,"readback_mismatch");
+  eq(Utils.speed,"60");c.setFlowSpeed();eq(Utils.speed,"60");
+  Utils.enable="";attach(new Child());eq(FeatureSettings.capability,"enable_unreadable");
+  System.out.println("Liquid controller offline: "+checks+" checks passed");
+ }
+}"""
+}
+
+with tempfile.TemporaryDirectory() as tmp:
+    work=Path(tmp)
+    sources=[src/"LiquidCoolingPolicy.java",src/"hook/LiquidCoolingHook.java",src/"hook/FanMembers.java"]
+    for name, body in fixtures.items():
+        package, cls = name.rsplit(".",1)
+        path = work/(cls+".java")
+        path.write_text("package "+package+";\n"+body,encoding="utf8")
+        sources.append(path)
+    subprocess.run(["javac","-encoding","UTF-8","--release","17","-d",work,*sources],check=True)
+    subprocess.run(["java","-cp",work,"ls.augment.com.hook.LiquidCases"],check=True,timeout=20)

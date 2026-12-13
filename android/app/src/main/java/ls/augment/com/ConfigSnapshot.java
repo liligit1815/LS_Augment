@@ -172,6 +172,12 @@ public final class ConfigSnapshot {
                 if (normalized == null || (!normalized.equals(value) && !legacyLabel && !legacyFanLevel && !retiredSheetMode)) return invalid("value_invalid;line="+i);
                 values.put(key, legacyFanLevel || retiredSheetMode ? normalized : value);
             }
+            // Pre-20959 snapshots have none of these keys. Preserve their signed
+            // payload, and reject partial migrations in the completeness check.
+            String[] controls={ConfigSchema.LIQUID_FIXED_ENABLED,ConfigSchema.LIQUID_FIXED_LEVEL,
+                    ConfigSchema.STATUSBAR_METRICS_SECONDS};
+            if (Collections.disjoint(values.keySet(), java.util.Arrays.asList(controls)))
+                for (String key : controls) values.put(key, ConfigSchema.defaultValue(key));
             // Before the display options, snapshots had either only LyricInfo or none of the four.
             if (Collections.disjoint(values.keySet(), IslandSceneRegistry.APPEARANCE)) {
                 for (String key : IslandSceneRegistry.APPEARANCE)

@@ -37,6 +37,7 @@ public class TestGridFrameCache {
  static class Drawable {Rect box=new Rect();int w=16,h=16,level;int getIntrinsicWidth(){return w;}int getIntrinsicHeight(){return h;}int getLevel(){return level;}Rect getBounds(){return box;}}
  static class SystemClock {static long now;static long elapsedRealtime(){return now;}}
  static class View {
+  boolean isShown(){return attached&&visibility==VISIBLE&&(parent==null||parent.isShown());}
   static final int VISIBLE=0,GONE=8;ViewGroup parent;ViewGroup.LayoutParams params=new ViewGroup.LayoutParams();boolean attached=true,requested;int visibility,windowVisibility,direction,l,t,r=16,b=16,mw=16,mh=16,pl,pt,pr,pb,scrollX,scrollY;
   float alpha=1,transitionAlpha=1,x,y,sx=1,sy=1,pivotX,pivotY,rotation,rotationX,rotationY;Rect clip;boolean clipOutline;
   ViewParent getParent(){return parent;}ViewGroup.LayoutParams getLayoutParams(){return params;}boolean isAttachedToWindow(){return attached;}int getWindowVisibility(){return windowVisibility;}int getVisibility(){return visibility;}boolean isLayoutRequested(){return requested;}
@@ -54,6 +55,14 @@ public class TestGridFrameCache {
  static class MFVBatteryViewLayout extends ViewGroup {public int mBateryLevel=80,mShowMode;public boolean mIsCharing,mTextHollowEffectAvailable;}
  static class SystemUiAdapter {static Object field(Object owner,String name){try{return owner.getClass().getField(name).get(owner);}catch(Exception ignored){return null;}}}
  static class ConnectivityIconView extends View{}
+ static class Geometry{float alpha,lastAlpha;boolean applied=true;Geometry(float value){alpha=lastAlpha=value;}}
+ static class HookTelemetry{
+  static final List<String> events=new ArrayList<>();
+  static void event(String group,String event){check("CLOCK".equals(group),"clock group");events.add(event);}
+ }
+ static State grid;
+ static State stateFor(View view){return grid;}
+ // CLOCK_REPORT
  // Tint replay itself is covered by the lifecycle and Android tint suites.
  static class StatusBarTintHook {static int dirtyRefreshes;static View lastRoot;static void refreshDirty(View root){dirtyRefreshes++;lastRoot=root;}}
  // CLIPPING
@@ -61,7 +70,8 @@ public class TestGridFrameCache {
  // VISIBLE
  // OVERLAY_ALPHA
  static class State {
-  final ViewGroup root=new ViewGroup();final List<FrameWitness> frameWitnesses=new ArrayList<>();final Map<View,Object> geometry=new IdentityHashMap<>();boolean active=true,layoutDirty=true,packingSuspended,ready=true;Object packingCapacityBlock;
+  final ViewGroup root=new ViewGroup();final List<FrameWitness> frameWitnesses=new ArrayList<>();final Map<View,Geometry> geometry=new IdentityHashMap<>();boolean active=true,layoutDirty=true,packingSuspended,ready=true;Object packingCapacityBlock;
+  View clockAlphaAnchor;final TextView[] clockLines=new TextView[2];
   final List<View> placedViews=new ArrayList<>();final Map<ViewGroup,boolean[]> clips=new IdentityHashMap<>();final StatusBarClipping explicitClips=new StatusBarClipping();
   View alphaAnchor;ViewGroup overlay;ConnectivityIconView connectivityIcon;Rect batteryInk;long batteryInkAt;int layouts,capacityChecks;
   void layout(){layouts++;clearRequested(root);for(View view:placedViews)releasePlacedClips(view);if(batteryInk!=null)batteryInkAt=SystemClock.now;}
@@ -85,7 +95,7 @@ public class TestGridFrameCache {
  static void clipRepack(State state,Runnable mutation,String reason){repack(state,mutation,reason);stableAfterClipRelease(state,reason);}
  static void clippingCacheLifecycle(){
   State state=new State();ViewGroup area=new ViewGroup();TextView clock=new TextView();
-  state.root.add(area);area.add(clock);state.placedViews.add(clock);state.geometry.put(clock,new Object());
+  state.root.add(area);area.add(clock);state.placedViews.add(clock);state.geometry.put(clock,new Geometry(1));
   Rect initialClock=new Rect(12,2,108,32),initialArea=new Rect(6,0,130,36);
   clock.setClipBounds(initialClock);clock.setClipToOutline(true);area.setClipBounds(initialArea);area.setClipToOutline(true);
   state.beforeDraw();
@@ -146,7 +156,39 @@ public class TestGridFrameCache {
   state.active=true;state.beforeDraw();state.packingSuspended=true;state.beforeDraw();
   check(StatusBarTintHook.dirtyRefreshes==before,"reenabling and suspended packing cannot reuse the stable palette path");
  }
+ static void clockFade(){
+  State s=grid=new State();ViewGroup area=new ViewGroup();TextView source=new TextView(){};
+  s.root.add(area);area.add(source);s.clockAlphaAnchor=source;source.alpha=0;
+  s.geometry.put(source,new Geometry(.8f));s.alphaAnchor=new View();s.root.add(s.alphaAnchor);
+  s.overlay=new ViewGroup();s.root.add(s.overlay);area.alpha=.001f;
+  for(int i=0;i<2;i++){
+   TextView row=s.clockLines[i]=new TextView();s.overlay.add(row);row.alpha=.8f*area.alpha;
+   s.geometry.put(row,new Geometry(row.alpha));
+  }
+  s.beforeDraw();reportClockPresentation(source);
+  check(HookTelemetry.events.equals(List.of("split_alpha_low")),"diagnose rendered rows, not the hidden source");
+  for(int frame=1;frame<=120;frame++){
+   area.alpha=frame/120f;s.beforeDraw();
+   for(TextView row:s.clockLines)check(row.alpha==.8f*area.alpha&&s.geometry.get(row).lastAlpha==row.alpha,"both rows track their live native region without a text change");
+  }
+  source.transitionAlpha=.5f;area.transitionAlpha=.5f;s.beforeDraw();
+  for(TextView row:s.clockLines)check(row.alpha==.2f,"honor both transition alphas");
+  source.transitionAlpha=1;area.transitionAlpha=1;s.beforeDraw();
+  for(int frame=0;frame<120;frame++)s.beforeDraw();
+  reportClockPresentation(source);
+  check(HookTelemetry.events.equals(List.of("split_alpha_low","split_alpha_restored")),"only one recovery event across both rows and stable frames");
+  check(s.layouts==1&&s.capacityChecks==1&&source.alpha==0&&s.overlay.alpha==1,"nonzero fades do not repack, expose source or fade other metrics");
+  s.clockLines[1].visibility=View.GONE;s.beforeDraw();area.alpha=.5f;s.beforeDraw();
+  check(s.clockLines[1].alpha==.8f&&s.clockLines[1].visibility==View.GONE,"do not reveal unused or policy-hidden rows");
+  s.packingSuspended=true;area.alpha=1;s.beforeDraw();
+  check(s.overlay.alpha==0&&s.clockLines[0].alpha==.4f,"suspended rows remain hidden and untouched");
+  s.packingSuspended=false;s.clockLines[0].visibility=View.GONE;HookTelemetry.events.clear();reportClockPresentation(source);
+  check(HookTelemetry.events.equals(List.of("split_hidden")),"diagnose missing visible rows");
+  grid=null;source.text="";HookTelemetry.events.clear();reportClockPresentation(source);
+  check(HookTelemetry.events.equals(List.of("source_empty","source_alpha_low")),"diagnose empty or transparent source without a grid");
+ }
  public static void main(String[] args){
+  clockFade();
   paletteOnlyFrames();
   State state=new State();ViewGroup area=new ViewGroup();TextView clock=new TextView();ImageView signal=new ImageView();MFVBatteryViewLayout battery=new MFVBatteryViewLayout();
   state.root.add(area);area.add(clock);area.add(signal);area.add(battery);state.alphaAnchor=battery;state.overlay=new ViewGroup();state.connectivityIcon=new ConnectivityIconView();state.root.add(state.overlay);state.root.add(state.connectivityIcon);
@@ -185,7 +227,9 @@ public class TestGridFrameCache {
  }
 }'''
 
-members = '\n'.join(extract(marker) for marker in ('boolean beforeDraw()', 'boolean unchangedFrame()', 'void captureFrame(', 'void syncOverlayAlpha('))
+members = '\n'.join(extract(marker) for marker in ('boolean beforeDraw()', 'boolean unchangedFrame()', 'void captureFrame(', 'void syncOverlayAlpha(', 'float clockRowAlpha(', 'void syncClockRowAlpha('))
+report = '\n'.join(extract(marker) for marker in ('static void reportClockPresentation(', 'private static boolean clockAlphaLow('))
+HARNESS = HARNESS.replace('// CLOCK_REPORT',report)
 witness = extract('private static final class FrameWitness').replace('android.graphics.Typeface', 'Typeface').replace('android.graphics.drawable.Drawable', 'Drawable')
 clipping_source = (ROOT / 'android/app/src/main/java/ls/augment/com/hook/StatusBarClipping.java').read_text(encoding='utf-8')
 clipping = extract('final class StatusBarClipping', clipping_source).replace('final class StatusBarClipping', 'static final class StatusBarClipping', 1)

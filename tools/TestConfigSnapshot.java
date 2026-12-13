@@ -24,6 +24,16 @@ public final class TestConfigSnapshot {
         values.put(ConfigSchema.AI_TRIGGER_TEMPLATE_SCAN_MS, "80");
         values.put(ConfigSchema.TGK_RAPID_FIRE_COMPAT_TOKEN, "token-payload");
         ConfigSnapshot snapshot = ConfigSnapshot.create(42L, 123456L, values);
+        String oldControls=withoutExactKeys(snapshot,ConfigSchema.LIQUID_FIXED_ENABLED,
+                ConfigSchema.LIQUID_FIXED_LEVEL,ConfigSchema.STATUSBAR_METRICS_SECONDS);
+        ConfigSnapshot old=ConfigSnapshot.parse(oldControls);
+        if(old==null||!oldControls.equals(old.serialize())||!"0".equals(old.get(ConfigSchema.LIQUID_FIXED_ENABLED))
+                ||!"3".equals(old.get(ConfigSchema.LIQUID_FIXED_LEVEL))||!"1".equals(old.get(ConfigSchema.STATUSBAR_METRICS_SECONDS))
+                ||ConfigSnapshot.parse(withoutExactKeys(snapshot,ConfigSchema.LIQUID_FIXED_LEVEL))!=null)
+            throw new AssertionError("Pre-20959 defaults and partial snapshot rejection");
+        if(ConfigSchema.normalize(ConfigSchema.STATUSBAR_METRICS_SECONDS,"6")!=null
+                ||ConfigSchema.normalize(ConfigSchema.LIQUID_FIXED_LEVEL,"0")!=null)
+            throw new AssertionError("Monitor and pump settings must stay in bounds");
         ConfigSnapshot.Reader reader = new ConfigSnapshot.Reader();
         ConfigSnapshot.ParseResult firstRead = reader.read(snapshot.serialize());
         for (int i = 0; i < 10000; i++) {

@@ -50,7 +50,7 @@ public final class TestModuleFeatureSearch {
         require(search("definitely-no-such-duo-feature",false).isEmpty(),"Unknown query returns no fabricated result");
         for(ModulePresentationCatalog.Category category:ModulePresentationCatalog.categories()){
             List<ModuleFeatureSearch.Result> results=search(category.title,false);
-            require(!results.isEmpty(),"All 14 category titles are searchable: "+category.title);
+            require(!results.isEmpty(),"All 15 category titles are searchable: "+category.title);
             require(results.get(0).title.equals(category.title)&&results.get(0).route.equals(ModuleHierarchy.resolve(category.route())),"Exact category title ranks first and uses its current canonical route: "+category.title);
         }
         destination("MTP","group/connectivity/usb_mtp","connectivity");
@@ -97,6 +97,8 @@ public final class TestModuleFeatureSearch {
         for(String query:Arrays.asList("状态栏自定义","灵动岛"))for(ModuleFeatureSearch.Result result:search(query,false))require(result.path.startsWith("通知与控制中心"),"Merged feature path shows notification/control-center: "+query);
         for(String query:Arrays.asList("主题下载与使用","联名主题"))for(ModuleFeatureSearch.Result result:search(query,false))if("lockscreen".equals(ModuleHierarchy.categoryForRoute(result.route)))require(result.path.startsWith("主题与锁屏"),"Merged theme feature path uses requested title: "+query);
         destination("游戏登录","freeform_rules","multitasking");destination("小窗数量上限","freeform_limits","multitasking");
+        destination("固定液冷档位","liquid_control","liquid");
+        destination("刷新间隔","status_metrics","notifications");
         destination("固定转速","fan_control","cooling");destination("超过100%音量","group/audio/audio_gain","audio");
         for(String query:Arrays.asList("四大皆空","消失吧APP","应用隐藏","锁屏自动隐藏"))require(search(query,HiddenEntrySession.isUnlocked()).isEmpty(),"Locked session must not advertise concealed features: "+query);
         require(search("消失",false).stream().anyMatch(r->"status_notifications".equals(r.route)&&!ModuleHierarchy.isRestricted(r.route)),"A short hidden-name substring still finds ordinary notification descriptions while locked");
@@ -127,6 +129,6 @@ public final class TestModuleFeatureSearch {
         }
         destination("VANSTEP","atomic_workbench","atomic_workbench");
         destination("任务恢复","atomic_workbench","atomic_workbench");
-        System.out.println("V2.0 feature search: OK (14 titles, task queries, hidden-session transitions, "+checkedResults+" validated results)");
+        System.out.println("V2.0 feature search: OK (15 titles, task queries, hidden-session transitions, "+checkedResults+" validated results)");
     }
 }

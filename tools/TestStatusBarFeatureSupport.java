@@ -130,6 +130,13 @@ public final class TestStatusBarFeatureSupport {
             require(b.x >= 0 && b.x+b.width <= 300 && b.y >= 0 && b.y+b.height <= 32, "packed inside bar");
 
         require(StatusBarMetricsFormatter.rate(1024L).equals("1.0 K/s"), "KiB rate");
+        for (String id : new String[]{"cpu","gpu","battery_temp"}) {
+            require(StatusBarMetricsFormatter.withUnit(id,"31.5",false).equals("31.5°C"), "Celsius "+id);
+            require(StatusBarMetricsFormatter.withUnit(id,"31.5",true).equals("31.5"), "no trailing C "+id);
+            require(StatusBarMetricsFormatter.withUnit(id,"—",false).equals("—"), "no missing unit "+id);
+        }
+        require(StatusBarMetricsFormatter.withUnit("current","-5",false).equals("-5mA"), "current unit");
+        require(StatusBarMetricsFormatter.withUnit("power","0",false).equals("0W"), "power unit");
         require(ls.augment.com.StatusBarNetworkDisplay.resolve("0",true)==4,"old two-row configuration retained");
         require(ls.augment.com.StatusBarNetworkDisplay.resolve("0",false)==3,"old single-row configuration retained");
         String[] modes={"↑12K","↓36K","↑12K ↓36K","↑12K\n↓36K"};

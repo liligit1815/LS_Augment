@@ -28,13 +28,14 @@ public final class FeedbackActivity extends Activity implements ModuleNavigation
     private boolean loaded;
     private String formScript;
     private final String requestKey = UUID.randomUUID().toString();
-    private final android.window.OnBackInvokedCallback back = this::onBackPressed;
+    private final android.window.OnBackInvokedCallback back = this::navigateBack;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         form = FeedbackForm.fromRoute(getIntent().getStringExtra(ModuleNavigation.EXTRA_ROUTE));
         if (form == null || OnboardingActivity.needsConsent(this)) { finish(); return; }
         ui = new UiKit(this);
+        ui.setBackAction(this::navigateBack);
         root = ui.compactDetailChrome(ModuleHierarchy.title(form.route));
         ui.setContentView(root);
         ui.applyGestureInset(root, 0);
@@ -169,7 +170,7 @@ public final class FeedbackActivity extends Activity implements ModuleNavigation
         }
     }
 
-    @Override public void onBackPressed() {
+    private void navigateBack() {
         if (web != null && web.getVisibility() == View.VISIBLE && web.canGoBack()) {
             attachments.cancel();
             web.goBack();

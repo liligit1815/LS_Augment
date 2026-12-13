@@ -32,7 +32,11 @@ STUBS = {
 }''',
     'ls/augment/com/ConfigSchema.java': 'package ls.augment.com; public class ConfigSchema {public static int VERSION=1;}',
     'ls/augment/com/RapidFireNativeLayout.java': '''package ls.augment.com; public class RapidFireNativeLayout {
- public static final String PROFILE="arm64_tgk_split_phase_v1";public static Object inspectFile(java.io.File file){return null;}
+ public static final String PROFILE="arm64_tgk_split_phase_v1";
+ public static boolean present;
+ public static Object inspectFile(java.io.File file){
+  return present && "libinputreader.so".equals(file.getName()) ? PROFILE : null;
+ }
 }''',
     'ls/augment/com/TestRapidCertificationPersistence.java': r'''package ls.augment.com;
 import android.content.Context;
@@ -121,6 +125,21 @@ public class TestRapidCertificationPersistence {
 }''',
 }
 
+def fuse_action_fixture():
+    """Use the editor's real state reader, click, dialog, reset and preflight methods."""
+    source = (JAVA / 'FeatureEditorController.java').read_text(encoding='utf-8')
+    fixture = (ROOT / 'tools/TestRapidFuseActions.java.in').read_text(encoding='utf-8')
+    sections = [
+        ('private boolean rapidCompatibilityReady(', 'private void updateRapidFeatureUi('),
+        ('private boolean rapidFuseActive(', 'private boolean packageInstalled('),
+        ('private boolean isCurrentRapidSession(', 'private void stopRapidCapture('),
+        ('private void clearRapidFuse(', 'private void buildAiTrigger('),
+    ]
+    methods = ''.join(source[source.index(start):source.index(end, source.index(start))]
+                      for start, end in sections)
+    return fixture.replace('/* EDITOR_METHODS */', methods)
+
+
 with tempfile.TemporaryDirectory(prefix='duo-rapid-certification-') as temp:
     for revision in (1, 2):
         work = Path(temp) / str(revision)
@@ -134,6 +153,11 @@ with tempfile.TemporaryDirectory(prefix='duo-rapid-certification-') as temp:
                 assert 'COMPATIBILITY_REVISION = 1;' in source
                 source = source.replace('COMPATIBILITY_REVISION = 1;', 'COMPATIBILITY_REVISION = 2;')
             (work / 'ls/augment/com' / (name + '.java')).write_text(source, encoding='utf-8')
+        if revision == 1:
+            (work / 'ls/augment/com/TestRapidFuseActions.java').write_text(
+                fuse_action_fixture(), encoding='utf-8')
         subprocess.run(['javac', '-encoding', 'UTF-8', '-d', str(work)] +
                        [str(path) for path in work.rglob('*.java')], check=True)
         subprocess.run(['java', '-cp', str(work), 'ls.augment.com.TestRapidCertificationPersistence'], check=True)
+        if revision == 1:
+            subprocess.run(['java', '-cp', str(work), 'ls.augment.com.TestRapidFuseActions'], check=True)

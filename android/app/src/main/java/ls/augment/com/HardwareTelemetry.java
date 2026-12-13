@@ -8,9 +8,13 @@ final class HardwareTelemetry {
     private static long sampledAt=-10000;
     private static Bundle cached=new Bundle();
     private HardwareTelemetry() { }
-    static synchronized Bundle read() {
+    private static long sampledSecond=Long.MIN_VALUE;
+    static synchronized Bundle read(boolean statusBar) {
         long now=SystemClock.elapsedRealtime();
-        if(now-sampledAt<2000)return new Bundle(cached);
+        // Multiple surfaces may request the same tick. Never carry the previous
+        // second's sample forward just because its Root scan finished late.
+        long second=System.currentTimeMillis()/1000L;
+        if(now-sampledAt<2000 && (!statusBar || second==sampledSecond))return new Bundle(cached);
         RootShell.Result result=RootShell.run("for z in /sys/class/thermal/thermal_zone*; do "
                 +"[ -r \"$z/type\" ] && [ -r \"$z/temp\" ] || continue; "
                 +"read -r t < \"$z/type\"; case \"$t\" in *cpu*|*gpu*) "
@@ -18,6 +22,7 @@ final class HardwareTelemetry {
         double[] values=ThermalTelemetry.parse(result.isSuccess()?result.output:"");
         Bundle next=new Bundle();next.putDouble("cpu",values[0]);next.putDouble("gpu",values[1]);
         next.putLong("sampledAt",SystemClock.elapsedRealtime());cached=next;sampledAt=SystemClock.elapsedRealtime();
+        sampledSecond=second;
         return new Bundle(next);
     }
 }

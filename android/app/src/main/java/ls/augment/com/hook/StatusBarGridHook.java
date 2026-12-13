@@ -113,6 +113,28 @@ final class StatusBarGridHook {
     }
     static boolean configuredIconLayout(View view){State state=stateFor(view);return state!=null&&state.active&&state.editPolicy.full&&!state.positionOnly();}
     static void invalidateLayout(View view){State state=stateFor(view);if(state!=null)state.layoutDirty=true;}
+    /** A wake snapshot, not a request to reveal content hidden by the OEM. */
+    static void reportClockPresentation(TextView clock){
+        if(clock.getText().length()==0)HookTelemetry.event("CLOCK","source_empty");
+        State state=stateFor(clock);
+        if(state!=null&&state.active&&!state.packingSuspended&&state.clockAlphaAnchor==clock){
+            // The source is intentionally transparent when the two rows own drawing.
+            boolean shown=false;
+            for(TextView row:state.clockLines){
+                if(row==null||!row.isShown()||row.getText().length()==0)continue;
+                if(!clockAlphaLow(row))return;
+                shown=true;
+            }
+            if(shown)HookTelemetry.event("CLOCK","split_alpha_low");
+            else HookTelemetry.event("CLOCK","split_hidden");
+        }else if(clockAlphaLow(clock))HookTelemetry.event("CLOCK","source_alpha_low");
+    }
+    private static boolean clockAlphaLow(View view){
+        float alpha=1;
+        for(View at=view;at!=null;at=at.getParent() instanceof View?(View)at.getParent():null)
+            alpha*=at.getAlpha()*at.getTransitionAlpha();
+        return alpha<.01f;
+    }
     static boolean ownsConnectivityReplacement(View view){State state=stateFor(view);return state!=null&&state.active&&!state.packingSuspended&&state.connectivityPlaced();}
     private static State stateFor(View view) {
         for(View current=view;current!=null;current=current.getParent() instanceof View?(View)current.getParent():null)
@@ -400,7 +422,6 @@ final class StatusBarGridHook {
         final StatusBarClipping explicitClips=new StatusBarClipping();
         final Map<String,TextView> metrics=new LinkedHashMap<>();
         final TextView[] clockLines=new TextView[2];
-        final Map<String,String> metricValues=new LinkedHashMap<>();
         final Map<View,Rect> contentBounds=new IdentityHashMap<>();
         android.graphics.Bitmap batteryBitmap;int[] batteryPixels;Rect batteryInk;long batteryInkAt;View batteryInkView;String batteryInkInputs="";
         final Runnable snapshotListener=this::refresh;
@@ -408,9 +429,11 @@ final class StatusBarGridHook {
         final ViewTreeObserver.OnGlobalLayoutListener nativeLayout=()->layoutDirty=true;
         final List<FrameWitness> frameWitnesses=new ArrayList<>();
         boolean layoutDirty=true;
-        View alphaAnchor;
+        View alphaAnchor,clockAlphaAnchor;
         View nativeCapacityContainer; Boolean nativeCapacityOwner; PackingCapacityBlock packingCapacityBlock;
-        HandlerThread thread; volatile Handler worker; volatile long metricsGeneration;
+        final List<MetricsTick> metricTicks=new ArrayList<>();
+        android.content.BroadcastReceiver metricsReceiver;
+        volatile long metricsGeneration;
         FrameLayout overlay; TextView keyguardClock; boolean attached,active,applying,layoutFailed;
         ConnectivityIconView connectivityIcon;
         final List<View> circleNative=new ArrayList<>();
@@ -423,7 +446,7 @@ final class StatusBarGridHook {
         String workspaceRows="0";
         StatusBarEditPolicy editPolicy=StatusBarEditPolicy.partial();
         StatusBarWorkspaceSpec iconPositions=StatusBarWorkspaceSpec.empty();
-        long previousRx=-1,previousTx=-1,previousTime,lastWitness,layoutFrames,positionWrites;
+        long lastWitness,layoutFrames,positionWrites;
         String lastRaw="",lastConfig="",lastLayoutConfig="",lastStructureConfig="";
         State(ViewGroup root){this.root=root;context=root.getContext();}
         boolean beforeDraw(){
@@ -433,6 +456,7 @@ final class StatusBarGridHook {
             syncOverlayAlpha();
             boolean batteryDue=batteryInk!=null&&SystemClock.elapsedRealtime()-batteryInkAt>=1000;
             if(!layoutDirty&&!packingSuspended&&packingCapacityBlock==null&&!batteryDue&&unchangedFrame()){
+                syncClockRowAlpha();
                 StatusBarTintHook.refreshDirty(root);return true;
             }
             layoutDirty=false;
@@ -449,7 +473,9 @@ final class StatusBarGridHook {
             return true;
         }
         void captureFrame(View view){
-            frameWitnesses.add(new FrameWitness(view,geometry.containsKey(view)));
+            // Generated rows mirror a fade. Only the source's native alpha is a packing input.
+            boolean owned=geometry.containsKey(view)&&view!=clockLines[0]&&view!=clockLines[1];
+            frameWitnesses.add(new FrameWitness(view,owned));
             if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++)captureFrame(((ViewGroup)view).getChildAt(i));
         }
         void syncOverlayAlpha(){
@@ -458,6 +484,27 @@ final class StatusBarGridHook {
             float regionAlpha=active&&!packingSuspended?overlayAlpha(root,alphaAnchor):0;
             if(connectivityIcon!=null)connectivityIcon.setAlpha(connectivityPlaced()?regionAlpha:0);
             if(overlay!=null)overlay.setAlpha(regionAlpha);
+        }
+        float clockRowAlpha(Geometry original){
+            // The source's own alpha was suppressed, but its transition and
+            // ancestors can still animate independently of the icon region.
+            return original.alpha*clockAlphaAnchor.getTransitionAlpha()*overlayAlpha(root,clockAlphaAnchor);
+        }
+        void syncClockRowAlpha(){
+            if(clockAlphaAnchor==null||overlay==null)return;
+            Geometry original=geometry.get(clockAlphaAnchor);
+            if(original==null||!original.applied)return;
+            float alpha=clockRowAlpha(original);
+            boolean restored=false;
+            for(TextView row:clockLines){
+                if(row==null||row.getVisibility()!=View.VISIBLE||row.getAlpha()==alpha)continue;
+                Geometry placement=geometry.get(row);
+                if(placement==null||!placement.applied)continue;
+                restored|=row.getAlpha()<.01f&&alpha>=.01f;
+                row.setAlpha(alpha);
+                placement.lastAlpha=alpha;
+            }
+            if(restored)HookTelemetry.event("CLOCK","split_alpha_restored");
         }
         void clearRejectedCapacity(){if(packingCapacityBlock!=null){packingCapacityBlock.close();packingCapacityBlock=null;}}
         boolean holdRejectedCapacity(){
@@ -706,6 +753,7 @@ final class StatusBarGridHook {
         void layout(){if(!active||applying||root.getWidth()==0||root.getHeight()==0)return;applying=true;
             try {
                 if(holdRejectedCapacity())return;
+                clockAlphaAnchor=null;
                 if(!editPolicy.full){layoutSelective();return;}
                 applyHeight(FeatureSettings.integer(context,ConfigSchema.STATUSBAR_HEIGHT_DP,0,ConfigSchema.STATUSBAR_HEIGHT_MIN_DP,ConfigSchema.STATUSBAR_HEIGHT_MAX_DP));
                 layoutFrames++;
@@ -1138,6 +1186,8 @@ final class StatusBarGridHook {
         boolean addClockRows(List<StatusBarGridLayout.Node> nodes,Map<String,View> views,View source){
             if(!splitClock()||overlay==null||!(source instanceof TextView))return false;
             TextView clock=(TextView)source;Geometry original=own(clock);clock.setAlpha(0);original.mark(clock);
+            clockAlphaAnchor=clock;
+            float alpha=clockRowAlpha(original);
             String[] lines=clock.getText().toString().split("\n",-1);
             int width=px(FeatureSettings.integer(context,ConfigSchema.STATUSBAR_CLOCK_WIDTH_DP,0,0,240));
             for(String line:lines)width=Math.max(width,(int)Math.ceil(android.text.Layout.getDesiredWidth(line,clock.getPaint())));
@@ -1153,7 +1203,7 @@ final class StatusBarGridHook {
                 if(line.getMinWidth()!=width)line.setMinWidth(width);
                 if(line.getCurrentTextColor()!=clock.getCurrentTextColor())line.setTextColor(clock.getTextColors());
                 boolean visible=visibleInRoot(clock)&&showItem("clock")&&!value.isEmpty();line.setVisibility(visible?View.VISIBLE:View.GONE);
-                if(visible){add(nodes,views,"clock#"+row,line);line.setAlpha(original.alpha*overlayAlpha(root,clock));own(line).mark(line);}
+                if(visible){add(nodes,views,"clock#"+row,line);line.setAlpha(alpha);own(line).mark(line);}
             }
             return true;
         }
@@ -1693,100 +1743,215 @@ final class StatusBarGridHook {
                     view.setTextSize(itemSize(id));view.setSingleLine(true);view.setEllipsize(null);
                     overlay.addView(view,new FrameLayout.LayoutParams(-2,-2));metrics.put(rows==2?id+"#"+row:id,view);
                 }}
-            previousRx=previousTx=-1;previousTime=0;
-            thread=new HandlerThread("LS-status-metrics",android.os.Process.THREAD_PRIORITY_BACKGROUND);thread.start();
-            final Handler sessionWorker=new Handler(thread.getLooper());worker=sessionWorker;
-            final long generation=metricsGeneration;
-            sessionWorker.post(new Runnable(){
-            long previousRx=-1,previousTx=-1,previousTime;
-            public void run(){
-            if(worker!=sessionWorker||metricsGeneration!=generation)return;Map<String,String> values=new LinkedHashMap<>();
-            PowerManager powerManager=(PowerManager)context.getSystemService(Context.POWER_SERVICE);
-            if(powerManager!=null&&!powerManager.isInteractive()){sessionWorker.postDelayed(this,2000);return;}
-            if(itemEnabled("cpu")||itemEnabled("gpu")){
-                Bundle sample=null;
-                try{sample=context.getContentResolver().call(Uri.parse("content://ls.augment.com.config"),"hardware_telemetry",null,null);}catch(Exception ignored){}
-                for(String kind:new String[]{"cpu","gpu"}){
-                    if(!itemEnabled(kind))continue;
-                    double degrees=sample==null?Double.NaN:sample.getDouble(kind,Double.NaN);
-                    values.put(kind,Double.isFinite(degrees)?temperatureLabel(kind)+metricNumber(kind,degrees)+"°":temperature(kind));
+            // Never queue battery / network updates behind a Root thermal scan.
+            if(itemEnabled("cpu")||itemEnabled("gpu"))metricTicks.add(new MetricsTick(true));
+            if(itemEnabled("battery_temp")||itemEnabled("current")||itemEnabled("power")||itemEnabled("network"))
+                metricTicks.add(new MetricsTick(false));
+            if(metricTicks.isEmpty())return;
+            android.content.IntentFilter filter=new android.content.IntentFilter();
+            filter.addAction(android.content.Intent.ACTION_SCREEN_ON);
+            filter.addAction(android.content.Intent.ACTION_SCREEN_OFF);
+            filter.addAction(android.content.Intent.ACTION_TIME_CHANGED);
+            metricsReceiver=new android.content.BroadcastReceiver(){
+                @Override public void onReceive(Context ignored,android.content.Intent event){
+                    if(metricsReceiver!=this)return;
+                    boolean off=android.content.Intent.ACTION_SCREEN_OFF.equals(event.getAction());
+                    for(MetricsTick tick:metricTicks)tick.reset(off);
                 }
-            }
-            if(itemEnabled("battery_temp")){
-                Long temp=readLong("/sys/class/power_supply/battery/temp");values.put("battery_temp",temp==null?"B:—":"B:"+metricNumber("battery_temp",temp/10d)+"°");
-            }
-            boolean needsCurrent=itemEnabled("current"),needsPower=itemEnabled("power");
-            if(needsCurrent||needsPower){
-                Long current=readLong("/sys/class/power_supply/battery/current_now");
-                if(needsCurrent)values.put("current",current==null?"I:—":"I:"+metricNumber("current",current/1000d)+"mA");
-                if(needsPower){
-                    Long voltage=readLong("/sys/class/power_supply/battery/voltage_now");
-                    values.put("power",current==null||voltage==null?"P:—":"P:"+metricNumber("power",Math.abs(current.doubleValue()*voltage/1e12))+"W");
-                }
-            }
-            {
-                boolean custom=FeatureSettings.enabled(context,"ls_augment_rm_metrics_custom");
-                boolean units=FeatureSettings.enabled(context,"ls_augment_rm_metrics_hide_units");
-                boolean chargingOnly=FeatureSettings.enabled(context,"ls_augment_rm_metrics_charging_only");
-                String batteryStatus=chargingOnly&&(needsCurrent||needsPower)?read("/sys/class/power_supply/battery/status"):"";
-                boolean charging=batteryStatus.equalsIgnoreCase("Charging")||batteryStatus.equalsIgnoreCase("Full");
-                for(String kind:new String[]{"cpu","gpu","battery_temp","current","power"}) {
-                    String value=values.get(kind);if(value==null)continue;
-                    int colon=value.indexOf(':');String fallback=colon>=0?value.substring(0,colon+1):"";
-                    String numeric=colon>=0?value.substring(colon+1):value;
-                    if(units)numeric=numeric.replace("mA","").replace("W","").replace("°","");
-                    String prefix=custom?FeatureSettings.text(context,"ls_augment_rm_metric_prefix_"+kind,fallback):fallback;
-                    values.put(kind,chargingOnly&&!charging&&(kind.equals("current")||kind.equals("power"))?"":prefix+numeric);
-                }
-            }
-            if(itemEnabled("network")){
-            long rx=TrafficStats.getTotalRxBytes(),tx=TrafficStats.getTotalTxBytes(),now=SystemClock.elapsedRealtime();
-            long down=previousRx<0||rx<previousRx||now<=previousTime?0:(rx-previousRx)*1000/(now-previousTime);
-            long up=previousTx<0||tx<previousTx||now<=previousTime?0:(tx-previousTx)*1000/(now-previousTime);
-            previousRx=rx;previousTx=tx;previousTime=now;
-            String uploadMark=FeatureSettings.text(context,ConfigSchema.STATUSBAR_NETWORK_UPLOAD_MARK,"↑");
-            String downloadMark=FeatureSettings.text(context,ConfigSchema.STATUSBAR_NETWORK_DOWNLOAD_MARK,"↓");
-            values.put("network",ls.augment.com.StatusBarNetworkDisplay.format(networkMode(),rate(up),rate(down),uploadMark,downloadMark));
-            if(FeatureSettings.enabled(context,"ls_augment_rm_network_custom")) {
-                int threshold=FeatureSettings.integer(context,"ls_augment_rm_network_hide_below_kb",0,0,10240);
-                int digits=FeatureSettings.integer(context,"ls_augment_rm_network_digits",3,1,5);
-                int unit=FeatureSettings.integer(context,"ls_augment_rm_network_unit",0,0,2);
-                boolean suffix=FeatureSettings.enabled(context,"ls_augment_rm_network_per_second");
-                values.put("network",ls.augment.com.SystemUiPolicy.hideNetwork(up,down,threshold)?"":
-                    ls.augment.com.StatusBarNetworkDisplay.format(networkMode(),ls.augment.com.SystemUiPolicy.networkRate(up,digits,unit,suffix),ls.augment.com.SystemUiPolicy.networkRate(down,digits,unit,suffix),uploadMark,downloadMark));
-            }
-            }
-            main.post(()->{if(!active||metricsGeneration!=generation)return;for(Map.Entry<String,TextView> e:metrics.entrySet()){
-                String value=values.get(baseId(e.getKey()));
-                if(value!=null&&e.getKey().contains("#")){String[] lines=value.split("\n",-1);int row=e.getKey().endsWith("#0")?0:1;value=row<lines.length?lines[row]:"";}
-                if(value!=null&&!value.contentEquals(e.getValue().getText()))e.getValue().setText(value);
-                String kind=baseId(e.getKey());
-                boolean custom=FeatureSettings.enabled(context,"ls_augment_rm_"+(kind.equals("network")?"network_custom":"metrics_custom"));
-                int width=custom?FeatureSettings.integer(context,kind.equals("network")?"ls_augment_rm_network_width_dp":"ls_augment_rm_metric_width_"+kind,0,0,180):0;
-                int desired=width>0?px(width):ViewGroup.LayoutParams.WRAP_CONTENT;
-                ViewGroup.LayoutParams params=e.getValue().getLayoutParams();
-                if(params!=null&&params.width!=desired){params.width=desired;e.getValue().setLayoutParams(params);}
-            }});
-            if(worker==sessionWorker&&metricsGeneration==generation)sessionWorker.postDelayed(this,1000);
-        }});
+            };
+            try{context.registerReceiver(metricsReceiver,filter,Context.RECEIVER_NOT_EXPORTED);}
+            catch(RuntimeException unavailable){metricsReceiver=null;}
+            for(MetricsTick tick:metricTicks)tick.start(metricsReceiver!=null);
         }
-        final Map<String,String> thermalPaths=new HashMap<>();
-        final Map<String,Long> thermalScanAfter=new HashMap<>();
-        String temperature(String kind){String path=thermalPaths.get(kind);long now=SystemClock.elapsedRealtime();
-            if(path==null&&now>=thermalScanAfter.getOrDefault(kind,0L)){
-                thermalScanAfter.put(kind,now+30_000L);
-                File[] zones=new File("/sys/class/thermal").listFiles();if(zones!=null)for(File zone:zones){String type=read(new File(zone,"type").getPath());
-                    if(ls.augment.com.ThermalTelemetry.matchesSensor(type,kind)){path=new File(zone,"temp").getPath();thermalPaths.put(kind,path);break;}}
+
+        final class MetricsTick implements Runnable {
+            final long generation=metricsGeneration;
+            final boolean thermal;
+            final HandlerThread thread;
+            final Handler handler;
+            boolean listening;
+            volatile int epoch;
+            MetricsTick(boolean thermal){
+                this.thermal=thermal;
+                thread=new HandlerThread(thermal?"LS-status-thermal":"LS-status-metrics",android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                thread.start();
+                handler=new Handler(thread.getLooper());
             }
-            Long value=path==null?null:readLong(path);double c=value==null?Double.NaN:Math.abs(value)>300?value/1000d:value;
-            if(path!=null&&value==null)thermalPaths.remove(kind);
-            return temperatureLabel(kind)+ (Double.isFinite(c)&&c>-20&&c<150?metricNumber(kind,c)+"°":"—");}
+            void start(boolean listening){this.listening=listening;handler.post(this);}
+            void reset(boolean off){
+                int next=++epoch;
+                handler.post(()->{
+                    if(next!=epoch||generation!=metricsGeneration)return;
+                    handler.removeCallbacks(this);
+                    previousRx=previousTx=-1;previousTime=0;
+                    if(!off)run();
+                });
+            }
+            void close(){handler.removeCallbacksAndMessages(null);thread.quitSafely();}
+            long previousRx=-1,previousTx=-1,previousTime;
+            int lastTemperatureState=-1;
+            void temperatureState(Map<String,String> values,boolean hideUnits){
+                String cpu=values.get("cpu"),gpu=values.get("gpu"),battery=values.get("battery_temp");
+                if(cpu==null&&gpu==null&&battery==null)return;
+                boolean missing="C:—".equals(cpu)||"G:—".equals(gpu)||"B:—".equals(battery);
+                int state=(hideUnits?1:0)|(missing?2:0);
+                if(lastTemperatureState==state)return;
+                if(lastTemperatureState<0||(lastTemperatureState&1)!=(state&1))
+                    HookTelemetry.event("METRICS",hideUnits?"temperature_units_hidden":"temperature_celsius");
+                if(missing)HookTelemetry.event("METRICS","temperature_unavailable");
+                else if(lastTemperatureState>=0&&(lastTemperatureState&2)!=0)
+                    HookTelemetry.event("METRICS","temperature_recovered");
+                lastTemperatureState=state;
+            }
+            @Override public void run(){
+                if(generation!=metricsGeneration)return;
+                final int tickEpoch=epoch;
+                PowerManager power=(PowerManager)context.getSystemService(Context.POWER_SERVICE);
+                if(power!=null&&!power.isInteractive()){
+                    previousRx=previousTx=-1;previousTime=0;
+                    if(!listening)handler.postDelayed(this,1000);
+                    return;
+                }
+                try{
+                    Map<String,String> values=new LinkedHashMap<>();
+                    long begin=SystemClock.elapsedRealtime();
+                    sample(values,tickEpoch);
+                    if(SystemClock.elapsedRealtime()-begin>=500)
+                        HookTelemetry.event("METRICS",thermal?"thermal_read_slow":"metrics_read_slow");
+                    if(!values.isEmpty())publish(values,tickEpoch);
+                }catch(RuntimeException unavailable){
+                    HookTelemetry.event("METRICS",thermal?"thermal_read_failed":"metrics_read_failed");
+                }finally{
+                    if(generation==metricsGeneration&&tickEpoch==epoch){
+                        int seconds=FeatureSettings.integer(context,ConfigSchema.STATUSBAR_METRICS_SECONDS,1,1,5);
+                        handler.postDelayed(this,StatusBarMetricsFormatter.nextDelay(System.currentTimeMillis(),seconds));
+                    }
+                }
+            }
+
+            void sample(Map<String,String> values,int tickEpoch){
+                if(thermal){
+                    Bundle sample=null;
+                    try{sample=context.getContentResolver().call(Uri.parse("content://ls.augment.com.config"),"hardware_telemetry","statusbar",null);}catch(Exception ignored){}
+                    for(String kind:new String[]{"cpu","gpu"}){
+                        if(!itemEnabled(kind))continue;
+                        double degrees=sample==null?Double.NaN:sample.getDouble(kind,Double.NaN);
+                        values.put(kind,Double.isFinite(degrees)?temperatureLabel(kind)+metricNumber(kind,degrees):temperature(kind));
+                    }
+                }
+                boolean needsCurrent=!thermal&&itemEnabled("current"),needsPower=!thermal&&itemEnabled("power");
+                if(!thermal&&itemEnabled("battery_temp")){
+                    Long temp=readLong("/sys/class/power_supply/battery/temp");values.put("battery_temp",temp==null?"B:—":"B:"+metricNumber("battery_temp",temp/10d));
+                }
+                if(needsCurrent||needsPower){
+                    Long current=readLong("/sys/class/power_supply/battery/current_now");
+                    if(needsCurrent)values.put("current",current==null?"I:—":"I:"+metricNumber("current",current/1000d));
+                    if(needsPower){
+                        Long voltage=readLong("/sys/class/power_supply/battery/voltage_now");
+                        values.put("power",current==null||voltage==null?"P:—":"P:"+metricNumber("power",Math.abs(current.doubleValue()*voltage/1e12)));
+                    }
+                }
+                {
+                    boolean custom=FeatureSettings.enabled(context,"ls_augment_rm_metrics_custom");
+                    boolean hideUnits=FeatureSettings.enabled(context,"ls_augment_rm_metrics_hide_units");
+                    temperatureState(values,hideUnits);
+                    boolean chargingOnly=FeatureSettings.enabled(context,"ls_augment_rm_metrics_charging_only");
+                    String batteryStatus=chargingOnly&&(needsCurrent||needsPower)?read("/sys/class/power_supply/battery/status"):"";
+                    boolean charging=batteryStatus.equalsIgnoreCase("Charging")||batteryStatus.equalsIgnoreCase("Full");
+                    for(String kind:new String[]{"cpu","gpu","battery_temp","current","power"}) {
+                        String value=values.get(kind);if(value==null)continue;
+                        int colon=value.indexOf(':');String fallback=colon>=0?value.substring(0,colon+1):"";
+                        String numeric=colon>=0?value.substring(colon+1):value;
+                        numeric=StatusBarMetricsFormatter.withUnit(kind,numeric,hideUnits);
+                        String prefix=custom?FeatureSettings.text(context,"ls_augment_rm_metric_prefix_"+kind,fallback):fallback;
+                        values.put(kind,chargingOnly&&!charging&&(kind.equals("current")||kind.equals("power"))?"":prefix+numeric);
+                    }
+                }
+                if(!thermal&&itemEnabled("network"))sampleNetwork(values,tickEpoch,true);
+            }
+
+            void sampleNetwork(Map<String,String> values,int tickEpoch,boolean first){
+                long rx=TrafficStats.getTotalRxBytes(),tx=TrafficStats.getTotalTxBytes(),now=SystemClock.elapsedRealtime();
+                if(rx<0||tx<0){
+                    previousRx=previousTx=-1;previousTime=0;
+                    values.put("network","—");
+                    return;
+                }
+                // Total RX and TX can share a one-second TrafficStats cache. A
+                // slightly earlier tick can otherwise show 0 then double the rate.
+                if(first&&rx==previousRx&&tx==previousTx&&now-previousTime<=1000){
+                    long wait=1001-(now-previousTime);
+                    if(wait<=100)handler.postDelayed(()->{
+                        if(generation!=metricsGeneration||epoch!=tickEpoch)return;
+                        try{
+                            Map<String,String> retry=new LinkedHashMap<>();
+                            sampleNetwork(retry,tickEpoch,false);
+                            publish(retry,tickEpoch);
+                        }catch(RuntimeException unavailable){HookTelemetry.event("METRICS","metrics_read_failed");}
+                    },wait);
+                    // For a very short initial interval keep the baseline until
+                    // the next whole tick. Never sleep or push back other metrics.
+                    return;
+                }
+                long down=previousRx<0||rx<previousRx||now<=previousTime?0:(rx-previousRx)*1000/(now-previousTime);
+                long up=previousTx<0||tx<previousTx||now<=previousTime?0:(tx-previousTx)*1000/(now-previousTime);
+                previousRx=rx;previousTx=tx;previousTime=now;
+                String uploadMark=FeatureSettings.text(context,ConfigSchema.STATUSBAR_NETWORK_UPLOAD_MARK,"↑");
+                String downloadMark=FeatureSettings.text(context,ConfigSchema.STATUSBAR_NETWORK_DOWNLOAD_MARK,"↓");
+                values.put("network",ls.augment.com.StatusBarNetworkDisplay.format(networkMode(),rate(up),rate(down),uploadMark,downloadMark));
+                if(FeatureSettings.enabled(context,"ls_augment_rm_network_custom")) {
+                    int threshold=FeatureSettings.integer(context,"ls_augment_rm_network_hide_below_kb",0,0,10240);
+                    int digits=FeatureSettings.integer(context,"ls_augment_rm_network_digits",3,1,5);
+                    int unit=FeatureSettings.integer(context,"ls_augment_rm_network_unit",0,0,2);
+                    boolean suffix=FeatureSettings.enabled(context,"ls_augment_rm_network_per_second");
+                    values.put("network",ls.augment.com.SystemUiPolicy.hideNetwork(up,down,threshold)?"":
+                        ls.augment.com.StatusBarNetworkDisplay.format(networkMode(),ls.augment.com.SystemUiPolicy.networkRate(up,digits,unit,suffix),ls.augment.com.SystemUiPolicy.networkRate(down,digits,unit,suffix),uploadMark,downloadMark));
+                }
+            }
+            void publish(Map<String,String> values,int tickEpoch){
+                long queued=SystemClock.elapsedRealtime();
+                main.post(()->{
+                    if(!active||metricsGeneration!=generation||epoch!=tickEpoch)return;
+                    if(SystemClock.elapsedRealtime()-queued>=250)HookTelemetry.event("METRICS","metrics_ui_delayed");
+                    for(Map.Entry<String,TextView> e:metrics.entrySet()){
+                        String value=values.get(baseId(e.getKey()));
+                        if(value==null)continue;
+                        if(e.getKey().contains("#")){String[] lines=value.split("\n",-1);int row=e.getKey().endsWith("#0")?0:1;value=row<lines.length?lines[row]:"";}
+                        if(!value.contentEquals(e.getValue().getText()))e.getValue().setText(value);
+                        String kind=baseId(e.getKey());
+                        boolean custom=FeatureSettings.enabled(context,"ls_augment_rm_"+(kind.equals("network")?"network_custom":"metrics_custom"));
+                        int width=custom?FeatureSettings.integer(context,kind.equals("network")?"ls_augment_rm_network_width_dp":"ls_augment_rm_metric_width_"+kind,0,0,180):0;
+                        int desired=width>0?px(width):ViewGroup.LayoutParams.WRAP_CONTENT;
+                        ViewGroup.LayoutParams params=e.getValue().getLayoutParams();
+                        if(params!=null&&params.width!=desired){params.width=desired;e.getValue().setLayoutParams(params);}
+                    }
+                });
+            }
+            final Map<String,String> thermalPaths=new HashMap<>();
+            final Map<String,Long> thermalScanAfter=new HashMap<>();
+            String temperature(String kind){String path=thermalPaths.get(kind);long now=SystemClock.elapsedRealtime();
+                if(path==null&&now>=thermalScanAfter.getOrDefault(kind,0L)){
+                    thermalScanAfter.put(kind,now+30_000L);
+                    File[] zones=new File("/sys/class/thermal").listFiles();if(zones!=null)for(File zone:zones){String type=read(new File(zone,"type").getPath());
+                        if(ls.augment.com.ThermalTelemetry.matchesSensor(type,kind)){path=new File(zone,"temp").getPath();thermalPaths.put(kind,path);break;}}
+                }
+                Long value=path==null?null:readLong(path);double c=value==null?Double.NaN:Math.abs(value)>300?value/1000d:value;
+                if(path!=null&&value==null)thermalPaths.remove(kind);
+                return temperatureLabel(kind)+ (Double.isFinite(c)&&c>-20&&c<150?metricNumber(kind,c):"—");}
+        }
         String metricNumber(String kind,double value){int fallback=kind.equals("battery_temp")||kind.equals("power")?1:0;
             return StatusBarMetricsFormatter.number(value,FeatureSettings.integer(context,"ls_augment_statusbar_"+kind+"_decimals",fallback,0,3));}
         int networkMode(){return ls.augment.com.StatusBarNetworkDisplay.resolve(FeatureSettings.text(context,ConfigSchema.STATUSBAR_NETWORK_DISPLAY,"0"),FeatureSettings.enabled(context,ConfigSchema.STATUSBAR_NETWORK_TWO_ROWS,true));}
         String temperatureLabel(String kind){return "gpu".equals(kind)?"G:":"C:";}
         String rate(long value){return value>=1024*1024?String.format(Locale.ROOT,"%.1fM",value/1048576d):String.format(Locale.ROOT,"%.0fK",value/1024d);}
-        void stopMetrics(){metricsGeneration++;Handler h=worker;worker=null;if(h!=null)h.removeCallbacksAndMessages(null);if(thread!=null){thread.quitSafely();thread=null;}
+        void stopMetrics(){
+            metricsGeneration++;
+            if(metricsReceiver!=null){
+                try{context.unregisterReceiver(metricsReceiver);}catch(RuntimeException ignored){}
+                metricsReceiver=null;
+            }
+            for(MetricsTick tick:metricTicks)tick.close();
+            metricTicks.clear();
             if(keyguardClock!=null){SystemUiHook.releaseGridClock(keyguardClock);keyguardClock=null;}
             if(overlay!=null){root.removeView(overlay);overlay=null;}metrics.clear();Arrays.fill(clockLines,null);}
         void restore(){batteryInk=null;batteryInkView=null;batteryInkInputs="";trialClockCapacity=null;clearRejectedCapacity();circleTrial=false;circleNative.clear();packingSuspended=false;packingIssue="";lastWitness=0;
@@ -1800,7 +1965,7 @@ final class StatusBarGridHook {
         void detach(){attached=false;active=false;resetNativeIconCapacity();main.removeCallbacksAndMessages(null);stopMetrics();restore();
             StatusBarIconLayoutHook.gridModeChanged(root);
             if(batteryBitmap!=null){batteryBitmap.recycle();batteryBitmap=null;batteryPixels=null;}batteryInk=null;
-            frameWitnesses.clear();alphaAnchor=null;
+            frameWitnesses.clear();alphaAnchor=null;clockAlphaAnchor=null;
             if(root.getViewTreeObserver().isAlive()){
                 root.getViewTreeObserver().removeOnPreDrawListener(draw);
                 root.getViewTreeObserver().removeOnGlobalLayoutListener(nativeLayout);

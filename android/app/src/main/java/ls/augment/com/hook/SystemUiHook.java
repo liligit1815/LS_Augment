@@ -302,7 +302,8 @@ final class SystemUiHook {
         return value == null ? "" : value.replace('\n', ' ').replace('\r', ' ');
     }
 
-    private static final class ClockState implements Runnable,View.OnAttachStateChangeListener,android.view.ViewTreeObserver.OnGlobalLayoutListener {
+    private static final class ClockState implements Runnable,View.OnAttachStateChangeListener,
+            android.view.ViewTreeObserver.OnGlobalLayoutListener,android.view.ViewTreeObserver.OnPreDrawListener {
         final TextView clock;
         final Typeface originalTypeface;
         final float originalTextSize;
@@ -320,12 +321,12 @@ final class SystemUiHook {
         String lastValidText;
         String lastReportedError = null;
         boolean ticking,scheduled,milliseconds,listening,nativeFallback;
+        boolean refreshPending,wakePending,screenOff;
         TextView wantedClock;
         final Runnable settingsListener=this::refreshSettings;
         final android.content.BroadcastReceiver lifecycle=new android.content.BroadcastReceiver(){
             @Override public void onReceive(Context context,android.content.Intent intent){
-                cancelScheduled();
-                if(canRun())updateClock(clock,false);
+                onClockEvent(intent.getAction());
             }
         };
 
@@ -419,20 +420,67 @@ final class SystemUiHook {
             }catch(RuntimeException ignored){}
         }
         void detach(){
-            cancelScheduled();FeatureSettings.removeSnapshotListener(settingsListener);
+            clearDeferredRefresh();cancelScheduled();FeatureSettings.removeSnapshotListener(settingsListener);
             if(listening){try{clock.getContext().unregisterReceiver(lifecycle);}catch(RuntimeException ignored){}
                 if(clock.getViewTreeObserver().isAlive())clock.getViewTreeObserver().removeOnGlobalLayoutListener(this);}
-            listening=false;
+            listening=false;screenOff=false;
         }
         boolean canRun(){
-            if(!clock.isAttachedToWindow()||!clock.isShown()||clock.getWindowVisibility()!=View.VISIBLE)return false;
+            if(screenOff||!clock.isAttachedToWindow()||!clock.isShown()||clock.getWindowVisibility()!=View.VISIBLE)return false;
             android.os.PowerManager power=clock.getContext().getSystemService(android.os.PowerManager.class);
             return power!=null&&power.isInteractive();
         }
         void cancelScheduled(){clock.removeCallbacks(this);scheduled=false;}
+        void onClockEvent(String action){
+            if(!listening)return;
+            cancelScheduled();
+            if(android.content.Intent.ACTION_SCREEN_OFF.equals(action)){screenOff=true;clearDeferredRefresh();return;}
+            boolean wake=android.content.Intent.ACTION_SCREEN_ON.equals(action);
+            if(wake)screenOff=false;
+            if(canRun()){refreshVisibleClock(wake);return;}
+            if(wake&&!wakePending){
+                wakePending=true;
+                HookTelemetry.event("CLOCK","wake_deferred");
+                if(!clock.isShown())HookTelemetry.event("CLOCK","source_hidden");
+            }
+            deferRefresh();
+        }
+        // SCREEN_ON may precede the window or its clock. Window visibility can
+        // change without a layout, so also observe draws only while waiting.
+        void deferRefresh(){
+            if(refreshPending||!listening||screenOff)return;
+            refreshPending=true;
+            clock.getViewTreeObserver().addOnPreDrawListener(this);
+        }
+        void clearDeferredRefresh(){
+            if(refreshPending&&clock.getViewTreeObserver().isAlive())
+                clock.getViewTreeObserver().removeOnPreDrawListener(this);
+            refreshPending=false;wakePending=false;
+        }
+        void refreshVisibleClock(boolean wake){
+            boolean deferred=wakePending;
+            clearDeferredRefresh();
+            // Snapshot the presentation before formatting can replace empty text.
+            if(wake||deferred)StatusBarGridHook.reportClockPresentation(clock);
+            updateClock(clock,false);
+            if(!listening||!(wake||deferred))return;
+            if(nativeFallback)HookTelemetry.event("CLOCK","native_fallback");
+            else if(deferred)HookTelemetry.event("CLOCK","visible_refresh");
+            else HookTelemetry.event("CLOCK","wake_refreshed");
+        }
         @Override public void onViewAttachedToWindow(View view){attach();updateClock(clock,false);}
         @Override public void onViewDetachedFromWindow(View view){detach();}
-        @Override public void onGlobalLayout(){if(canRun())schedule();else cancelScheduled();}
+        @Override public void onGlobalLayout(){
+            if(!canRun()){
+                cancelScheduled();
+                if(!clock.isShown()||clock.getWindowVisibility()!=View.VISIBLE)deferRefresh();
+            }else if(refreshPending)refreshVisibleClock(false);
+            else schedule();
+        }
+        @Override public boolean onPreDraw(){
+            if(refreshPending&&canRun())refreshVisibleClock(false);
+            return true;
+        }
 
         void schedule() {
             if(!ticking||scheduled||!canRun())return;
@@ -482,7 +530,8 @@ final class SystemUiHook {
 
         @Override public void run() {
             scheduled=false;
-            if(!ticking||!canRun())return;
+            if(!ticking)return;
+            if(!canRun()){deferRefresh();return;}
             renderClock(this,false);
             schedule();
         }

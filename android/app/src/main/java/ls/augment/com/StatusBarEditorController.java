@@ -303,11 +303,37 @@ final class StatusBarEditorController extends NativeEditorController {
         row.addView(input,new LinearLayout.LayoutParams(-2,-2));parent.addView(row,ui.wrap());
         input.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View view,int index,long id){if(!loading&&index!=previous[0]){previous[0]=index;draft.put(StatusBarWorkspaceSpec.ROWS,index==0?"1":"2");changed();renderKeepingScroll();}}});
     }
+    private void metricsInterval(LinearLayout parent){
+        String key=ConfigSchema.STATUSBAR_METRICS_SECONDS;
+        LinearLayout row=new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(ui.dp(8),0,0,0);
+        row.addView(ui.featureTitle("实时监控刷新间隔",
+                "温度、电流、功耗和自定义网速共用此间隔。按整秒采样，息屏暂停。读数相同或四舍五入后相同时，显示保持不变。"),
+                new LinearLayout.LayoutParams(0,-2,1));
+        Spinner input=ui.inlineChoiceSpinner("实时监控刷新间隔");
+        input.setContentDescription("实时监控刷新间隔");
+        input.setAdapter(choiceAdapter(new String[]{"1 秒","2 秒","3 秒","4 秒","5 秒"}));
+        final int[] previous={number(key)-1};
+        input.setSelection(previous[0]);
+        row.addView(input,new LinearLayout.LayoutParams(-2,-2));
+        parent.addView(row,ui.wrap());
+        input.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onNothingSelected(AdapterView<?> p){}
+            public void onItemSelected(AdapterView<?> p,View view,int index,long id){
+                if(loading||index==previous[0])return;
+                previous[0]=index;
+                draft.put(key,String.valueOf(index+1));
+                changed();
+            }
+        });
+    }
     private void renderWorkspaceSystem(){
         LinearLayout outer=content,card=workspaceCard(),general=column();content=general;
         if(!singleRow())toggle(general,ConfigSchema.STATUSBAR_SYSTEM_TWO_ROWS,"系统图标分两排");
         workspaceSystemSize(general);workspacePlacement(general,"system_icons");workspaceSpacing(general,"system_icons");hintPrioritySection();related("icons",general);
         LinearLayout network=column();related("general-network",network);advanced(general,"workspace-network-common","移动网络与信号",network);
+        if(!positionSizeOnly())metricsInterval(general);
         toggle(general,SystemUiOptions.PREFIX+"metrics_hide_units","温度与电量隐藏单位");related("hidden-icons",general);
         toggle(general,SystemUiOptions.PREFIX+"metrics_charging_only","仅充电时显示电流和功率");
         batteryPercentageControls(general);
@@ -504,6 +530,7 @@ final class StatusBarEditorController extends NativeEditorController {
                 content.addView(ui.text("当前仅调整原生组件的位置和大小。硬件信息和自定义网速已暂停，原有设置保留；可在布局页关闭此模式后继续设置。",12,ui.muted,false));
             }
             else{
+                metricsInterval(content);
                 for (int i = 4; i < StatusBarGridSpec.IDS.length; i++) if(!StatusBarGridSpec.IDS[i].equals("network"))component(StatusBarGridSpec.IDS[i], StatusBarGridSpec.LABELS[i]);
             }
             related("metrics",content);
@@ -1181,14 +1208,14 @@ final class StatusBarEditorController extends NativeEditorController {
     private String metricPreview(String id){
         double value=id.equals("cpu")?37.25:id.equals("gpu")?36.125:id.equals("battery_temp")?33.5:id.equals("current")?600.25:2.401;
         String prefix=id.equals("cpu")?"C:":id.equals("gpu")?"G:":id.equals("battery_temp")?"B:":id.equals("current")?"I:":"P:";
-        String unit=id.equals("current")?"mA":id.equals("power")?"W":"°";
         // Related advanced controls own these preferences outside this editor's draft.
         if(ConfigSchema.truthy(config.get(SystemUiOptions.PREFIX+"metrics_custom"))){
             String customPrefix=config.get(SystemUiOptions.PREFIX+"metric_prefix_"+id);
             if(customPrefix!=null&&!"null".equals(customPrefix))prefix=customPrefix;
         }
-        if(ConfigSchema.truthy(draft.get(SystemUiOptions.PREFIX+"metrics_hide_units")))unit="";
-        return prefix+ls.augment.com.hook.StatusBarMetricsFormatter.number(value,number(precisionKey(id)))+unit;
+        boolean hideUnits=ConfigSchema.truthy(draft.get(SystemUiOptions.PREFIX+"metrics_hide_units"));
+        String numeric=ls.augment.com.hook.StatusBarMetricsFormatter.number(value,number(precisionKey(id)));
+        return prefix+ls.augment.com.hook.StatusBarMetricsFormatter.withUnit(id,numeric,hideUnits);
     }
     private interface ValueChanged { void set(int value); }
     private void number(String key, String label, int min, int max) {

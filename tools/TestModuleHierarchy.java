@@ -7,19 +7,23 @@ public final class TestModuleHierarchy {
     private static Set<String> keys(ModuleHierarchy.Section section){Set<String> result=new LinkedHashSet<>();for(NativeFeatureGroups.Feature f:section.features)result.addAll(f.allKeys());return result;}
     private static void owner(String key,String route){require(route.equals(ModuleHierarchy.featureRoute(key)),key+" has its approved unique home");}
     public static void main(String[] args){
-        String[] ids={"notifications","desktop","lockscreen","audio","interaction","multitasking","atomic_workbench","capture","gaming","cooling","connectivity","apps","system_settings","health"};
-        int[] counts={84,18,24,11,8,5,1,6,18,4,16,15,14,4};
+        String[] ids={"notifications","desktop","lockscreen","audio","interaction","multitasking","atomic_workbench","capture","gaming","cooling","liquid","connectivity","apps","system_settings","health"};
+        int[] counts={84,18,24,11,8,5,1,6,18,4,1,16,15,14,4};
         List<String> actualIds=new ArrayList<>();int total=0,index=0;
         Set<String> covered=new LinkedHashSet<>(),routes=new LinkedHashSet<>(),groupRoutes=new HashSet<>(),entries=new HashSet<>(),deviceKeys=new HashSet<>();
-        require(HookAppCatalog.targets().size()==20&&HookAppCatalog.find(HookAppCatalog.AMAP)!=null,"Runtime targets include the navigation source independently of the 14 display categories");
+        require(HookAppCatalog.targets().size()==20&&HookAppCatalog.find(HookAppCatalog.AMAP)!=null,"Runtime targets include the navigation source independently of the 15 display categories");
         for(ModulePresentationCatalog.Category category:ModulePresentationCatalog.categories()){
             actualIds.add(category.id);require(counts[index++]==category.featureCount,"Approved capability count for "+category.id);total+=category.featureCount;
             require(!ModuleHierarchy.sections(category.id).isEmpty(),"Every display category has content");
             require(HookAppCatalog.find(category.icon)!=null,"Category icon reuses an existing source application");routes.add(category.route());
         }
-        require(actualIds.equals(Arrays.asList(ids))&&total==228,"Presentation includes 228 capabilities in 14 ordered categories");
+        require(actualIds.equals(Arrays.asList(ids))&&total==229,"Presentation includes 229 capabilities in 15 ordered categories");
         require("group/system_settings/battery".equals(ModuleHierarchy.resolve("group/system_settings/battery_health")),"Old battery health bookmark migrates");
         owner(SystemOptions.BATTERY_KEEP_REFRESH,"group/system_settings/battery");owner(SystemOptions.GALLERY_WATERMARK_TEXT,"group/capture/gallery");owner(GameOptions.MONITOR_MARGIN,"group/gaming/plugins");
+        require(ModuleHierarchy.path("target-liquid").equals(Arrays.asList("home","liquid_control")),"Liquid control opens at level two");
+        owner(ConfigSchema.LIQUID_FIXED_ENABLED,"liquid_control");
+        owner(ConfigSchema.LIQUID_FIXED_LEVEL,"liquid_control");
+        owner(ConfigSchema.STATUSBAR_METRICS_SECONDS,"status_metrics");
         require("atomic_workbench".equals(ModuleHierarchy.resolve("target-atomic_workbench")),"Workbench Home entry opens its editor directly");
         require("atomic_workbench".equals(ModuleHierarchy.resolve("target-amap")),"Navigation source opens the existing Step editor");
         require(ModuleHierarchy.path("atomic_workbench").equals(Arrays.asList("home","atomic_workbench")),"Workbench is a first-level category without an empty intermediate page");
@@ -144,6 +148,6 @@ public final class TestModuleHierarchy {
         owner(BypassChargingOptions.HIDE_PROMPTS,"group/system_settings/battery");
         require(ModuleHierarchy.activeCount(ModuleHierarchy.group("group/gaming/performance"),key->"1")==7,"Performance count includes the embedded super-resolution controls and awakening entry tip");
         require(ModuleHierarchy.activeCount(ModuleHierarchy.group("group/audio/audio_gain"),key->ConfigSchema.AUDIO_GAIN_ENABLED.equals(key)?"1":"0")==1,"Audio gain count remains truthful");
-        System.out.println("V2.0 presentation hierarchy: OK (14 categories, "+total+" capabilities, "+covered.size()+" generic keys, "+routes.size()+" route cases)");
+        System.out.println("V2.0 presentation hierarchy: OK (15 categories, "+total+" capabilities, "+covered.size()+" generic keys, "+routes.size()+" route cases)");
     }
 }

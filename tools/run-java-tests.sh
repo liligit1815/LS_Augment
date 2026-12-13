@@ -424,6 +424,8 @@ java -cp "$TMP" ls.augment.com.hook.TestShoulderHookTargets
 
 # Device-feedback regressions execute production callbacks with Android/OEM doubles.
 python "$ROOT/tools/test-fan-fixed-runtime.py"
+python "$ROOT/tools/test-liquid-cooling.py"
+python "$ROOT/tools/test-liquid-editor.py"
 java -cp "$TMP" TestFanScreenOffPolicy
 python "$ROOT/tools/test-fan-screen-off-runtime.py"
 python "$ROOT/tools/test-dynamic-island-runtime.py"
@@ -499,6 +501,8 @@ python "$ROOT/tools/test-icon-resource-access.py"
 python "$ROOT/tools/test-nx819j-access.py"
 python "$ROOT/tools/test-dual-signal-slot-identity.py"
 python "$ROOT/tools/test-statusbar-clock-scheduler.py"
+python "$ROOT/tools/test-statusbar-metrics-schedule.py"
+python "$ROOT/tools/test-statusbar-temperature.py"
 python "$ROOT/tools/test-statusbar-clock-fallback-geometry.py"
 python "$ROOT/tools/test-liquid-glass-dock-runtime.py"
 python "$ROOT/tools/test-third-party-recents-background.py"

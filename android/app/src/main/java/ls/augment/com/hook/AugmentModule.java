@@ -614,6 +614,7 @@ public final class AugmentModule extends RootEarlyModule {
         if (fanControlHooksInstalled) return;
         int installed = FanControlHook.install(this, classLoader);
         installed += FanScreenOffHook.install(this, classLoader,fanSourcePath);
+        installed += LiquidCoolingHook.install(this, classLoader);
         fanControlHooksInstalled = installed > 0;
         logInfo("FAN_CONTROL_READY installed=" + installed);
     }
