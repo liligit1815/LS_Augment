@@ -13,6 +13,7 @@ import android.widget.SeekBar;
 import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.WeakHashMap;
+import ls.augment.com.GlassOptions;
 import ls.augment.com.SystemUiOptions;
 import ls.augment.com.AudioGainState;
 import static ls.augment.com.hook.SystemUiAdapter.*;
@@ -177,7 +178,7 @@ final class ControlCenterSliderPercentHook {
             SeekBar seek = slider.get();
             View symbol = icon.get();
             if (!attached || holder == null || seek == null || !horizontal && symbol == null) return;
-            theme.refresh(seek,symbol);
+            theme.refresh(seek, symbol, FeatureSettings.enabled(seek.getContext(), GlassOptions.CONTROL_CENTER));
             String fullBrightness = volume ? null : FullBrightnessHook.label(seek);
             boolean percentEnabled=FeatureSettings.enabled(holder.getContext(),key);
             int stream=volume?liveStream():-1;

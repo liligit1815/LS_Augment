@@ -63,13 +63,18 @@ public final class TestModuleFeatureSearch {
         exactFeature("指定 USB 默认用途","group/connectivity/usb_connection","connectivity");
         for(ModuleFeatureSearch.Result result:search("USB",false)){
             require(!"开发者选项".equals(result.title),"USB aliases must not attach to the developer master action");
-            require(!"锁定刷新率（原厂开关）".equals(result.title),"USB aliases must not attach to refresh-rate action");
+            require(!"刷新率管理".equals(result.title),"USB aliases must not attach to refresh-rate action");
         }
         exactFeature("开发者选项","group/system_settings/developer","system_settings");
         exactFeature("自定义竞技键","competitive_key","system_settings");
         destination("shell","competitive_key","system_settings");
         exactFeature("电池预设样式","status_battery","notifications");
-        exactFeature("锁定刷新率（原厂开关）","group/system_settings/display","system_settings");
+        exactFeature("刷新率管理","group/system_settings/display","system_settings");
+        for(String query:Arrays.asList("锁定刷新率（原厂开关）","刷新率锁定","165 Hz","165帧","DTBO","refresh_rate_mode","lock_refresh_rate")){
+            destination(query,"group/system_settings/display","system_settings");
+            require(search(query,false).stream().filter(r->r.title.equals("刷新率管理")
+                    &&r.focusTag.equals("native-feature:refresh_rate")).count()==1,"One real refresh editor for "+query);
+        }
         exactFeature("截图隐藏状态栏","group/capture/capture","capture");
         exactFeature("录屏隐藏状态栏","group/capture/capture","capture");
         exactFeature("取消截图裁剪最小尺寸限制","group/capture/capture","capture");

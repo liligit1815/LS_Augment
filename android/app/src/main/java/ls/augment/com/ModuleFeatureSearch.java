@@ -48,8 +48,14 @@ final class ModuleFeatureSearch {
                 if(!title.isEmpty())add(results,needle,unlocked,new Result(title,entry,entryAliases(entry)));
             }
             for(String key:section.deviceSettings){
-                String title="development_settings_enabled".equals(key)?"开发者选项":"adb_enabled".equals(key)?"USB 调试":"adb_install_enabled".equals(key)?"USB 安装":"锁定刷新率（原厂开关）";
-                String aliases=key.startsWith("adb_")?"USB 连接 调试 安装 ":"development_settings_enabled".equals(key)?"开发者选项 系统设置 ":"屏幕 显示 刷新率 ";
+                if ("lock_refresh_rate".equals(key)) {
+                    add(results,needle,unlocked,new Result("刷新率管理",section.route(),
+                            "屏幕刷新率 锁定刷新率（原厂开关） 刷新率锁定 锁帧 高刷 智能切换 60Hz 90Hz 120Hz 144Hz 165Hz 165帧 DTBO refresh_rate_mode lock_refresh_rate",
+                            "native-feature:refresh_rate"));
+                    continue;
+                }
+                String title="development_settings_enabled".equals(key)?"开发者选项":"adb_enabled".equals(key)?"USB 调试":"USB 安装";
+                String aliases=key.startsWith("adb_")?"USB 连接 调试 安装 ":"开发者选项 系统设置 ";
                 add(results,needle,unlocked,new Result(title,section.route(),aliases+key));
             }
         }

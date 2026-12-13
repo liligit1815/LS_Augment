@@ -17,6 +17,20 @@ final class ModuleSystemSettings {
     static final String EXTRA_DIM_URI = "content://ls.augment.com.config/extra-dim-ownership";
     private ModuleSystemSettings() { }
 
+    static synchronized RefreshRateState refreshRate(Context context) {
+        return RefreshRateDevice.read(context);
+    }
+
+    static synchronized WriteResult setRefreshRate(Context context, long generation,
+            RefreshRateState expected, RefreshRateState.Selection target) {
+        if (ResetWriteFence.stale(generation)) return new WriteResult(false, "重置期间的选择已失效，请重试");
+        try {
+            return new RefreshRateTransaction(engine(context)).apply(expected, target);
+        } catch (RuntimeException invalid) {
+            return new WriteResult(false, "无法核验刷新率或恢复记录，请检查当前设置");
+        }
+    }
+
     static synchronized WriteResult put(Context context, String namespace, String key, String value) {
         if (ResetWriteFence.blocked()) return new WriteResult(false, "正在重置，请稍后重试");
         int user = android.os.Process.myUid() / 100000;
@@ -97,7 +111,7 @@ final class ModuleSystemSettings {
                 return editor.commit();
             }
         };
-        return new Engine(store, new RootIo(), android.os.Process.myUid() / 100000);
+        return new Engine(store, new RootIo(context.getApplicationContext()), android.os.Process.myUid() / 100000);
     }
 
     static final class Address {
@@ -110,6 +124,7 @@ final class ModuleSystemSettings {
         String id() { return user + ":" + namespace + ":" + key; }
         boolean metadata() { return namespace.equals("secure") && key.equals(EXTRA_DIM_OWNED); }
         boolean dim() { return namespace.equals("secure") && !metadata(); }
+        boolean refreshRate() { return key.equals(RefreshRateState.MODE) || key.equals(RefreshRateState.LOCK); }
         @Override public boolean equals(Object other) { return other instanceof Address && id().equals(((Address) other).id()); }
         @Override public int hashCode() { return id().hashCode(); }
     }
@@ -117,13 +132,18 @@ final class ModuleSystemSettings {
     private static boolean allowed(String namespace, String key) {
         return "global".equals(namespace) && ("development_settings_enabled".equals(key) || "adb_enabled".equals(key))
                 || "system".equals(namespace) && ("adb_install_enabled".equals(key) || "lock_refresh_rate".equals(key)
+                    || "refresh_rate_mode".equals(key)
                     || "fourth_physical_key_function_value".equals(key))
                 || "secure".equals(namespace) && ("reduce_bright_colors_activated".equals(key)
                     || "reduce_bright_colors_level".equals(key) || "ls_augment_extra_dim_owned".equals(key));
     }
 
     interface Store { Map<String, String> load(); boolean commit(Map<String, String> values); }
-    interface Io { Read read(Address address); boolean write(Address address, String value); }
+    interface Io {
+        Read read(Address address);
+        boolean write(Address address, String value);
+        RefreshRateState refresh();
+    }
     static final class Read {
         final boolean success;
         final String value;
@@ -169,7 +189,7 @@ final class ModuleSystemSettings {
                     return new WriteResult(false, "模块归属仅允许保存到应用私有存储");
                 for (Map.Entry<Address, String> entry : updates.entrySet()) {
                     Address address = entry.getKey();
-                    if (address.user != ownerUser || entry.getValue() == null || !validRequested(address, entry.getValue()))
+                    if (address.user != ownerUser || address.refreshRate() || entry.getValue() == null || !validRequested(address, entry.getValue()))
                         return new WriteResult(false, "系统设置参数无效，未修改");
                     Read before = io.read(address);
                     if (!before.success) return new WriteResult(false, "无法读取原系统设置，未修改");
@@ -240,11 +260,22 @@ final class ModuleSystemSettings {
                 WriteResult migration = migrateExtraDimOwnership();
                 if (!migration.success) return new RestoreResult(false, false, 0, migration.message);
                 Map<String, String> records = validatedRecords();
+                boolean pairedRefresh = records.containsKey(new Address(ownerUser, "system", RefreshRateState.MODE).id());
+                if (pairedRefresh) {
+                    RestoreResult refresh = new RefreshRateTransaction(this).restore(records);
+                    restored += refresh.restoredCount;
+                    if (!refresh.success) {
+                        review |= refresh.reviewRequired;
+                        failed |= !refresh.reviewRequired;
+                        issues.add(refresh.message);
+                    }
+                }
                 ArrayList<String> order = new ArrayList<>(records.keySet());
                 // Compatibility remains owned until both native values have been restored.
                 order.sort(java.util.Comparator.comparing(id -> Record.parse(records.get(id)).address.metadata()));
                 for (String id : order) {
                     Record record = Record.parse(records.get(id));
+                    if (pairedRefresh && record.address.refreshRate()) continue;
                     if (record.address.metadata()) {
                         if (records.values().stream().map(Record::parse).anyMatch(r -> r.address.dim())) {
                             review = true; issues.add("极暗原设置尚未恢复，私有归属已保留"); continue;
@@ -286,7 +317,7 @@ final class ModuleSystemSettings {
 
         RestoreResult restoreOne(Address address){
             try{
-                if(address.user!=ownerUser||address.dim()||address.metadata())
+                if(address.user!=ownerUser||address.dim()||address.metadata()||address.refreshRate())
                     return new RestoreResult(false,false,0,"此设置不支持单项恢复");
                 Map<String,String> records=validatedRecords();String raw=records.get(address.id());
                 if(raw==null)return new RestoreResult(true,false,0,"原厂设置无需恢复");
@@ -310,7 +341,7 @@ final class ModuleSystemSettings {
             }catch(RuntimeException invalid){return new RestoreResult(false,false,0,"恢复记录无法读取，未修改原厂设置");}
         }
 
-        private Map<String, String> validatedRecords() {
+        Map<String, String> validatedRecords() {
             Map<String, String> records = new LinkedHashMap<>(store.load());
             for (Map.Entry<String, String> entry : records.entrySet()) {
                 Record record = Record.parse(entry.getValue());
@@ -330,6 +361,9 @@ final class ModuleSystemSettings {
     }
 
     private static final class RootIo implements Io {
+        private final Context context;
+        RootIo(Context context) { this.context = context; }
+        public RefreshRateState refresh() { return RefreshRateDevice.read(context); }
         public Read read(Address address) {
             // List distinguishes an absent key from a present value literally equal to "null".
             RootShell.Result result = RootShell.run("settings --user " + address.user + " list " + address.namespace, null, 5, 256 * 1024);
@@ -346,6 +380,10 @@ final class ModuleSystemSettings {
             if (address.metadata() && value != null) return false;
             String command = "settings --user " + address.user + (value == null ? " delete " : " put ")
                     + address.namespace + " " + address.key + (value == null ? "" : " " + RootShell.quote(value));
+            if (address.refreshRate()) {
+                if (address.user != 0 || !RefreshRateState.validValue(address.key, value)) return false;
+                command = "[ \"$(am get-current-user)\" = 0 ] && " + command;
+            }
             return RootShell.run(command, null, 5, 1024).isSuccess();
         }
     }

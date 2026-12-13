@@ -23,6 +23,7 @@ public final class TestModuleSystemSettings {
         public Map<String, String> load() { return new LinkedHashMap<>(disk); }
         public boolean commit(Map<String, String> values) { if (failCommit) return false; disk = new LinkedHashMap<>(values); return true; }
         public ModuleSystemSettings.Read read(ModuleSystemSettings.Address address) { return new ModuleSystemSettings.Read(!failRead, settings.get(address)); }
+        public RefreshRateState refresh() { return RefreshRateState.unavailable("No display in legacy setting tests"); }
         public boolean write(ModuleSystemSettings.Address address, String value) {
             sequence.add(address);
             check(!address.equals(OWNED) || value == null, "module metadata never written into Settings");

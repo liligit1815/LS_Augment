@@ -81,6 +81,7 @@ public class EnhancementSettingsActivity extends Activity implements NativeEdito
     private ExtraDimTilePreference extraDimTile;
     private LiftArcSettingsEditor liftArcEditor;
     private BatteryHealthPanel batteryHealthPanel;
+    private RefreshRatePanel refreshRatePanel;
     private final Map<String,ModuleHierarchy.Section> sectionStates=new LinkedHashMap<>();
     private SharedPreferences sectionPreferences;
     private final SharedPreferences.OnSharedPreferenceChangeListener sectionListener=(prefs,key)->runOnUiThread(this::refreshSectionCounts);
@@ -172,6 +173,7 @@ public class EnhancementSettingsActivity extends Activity implements NativeEdito
     void statusWorkspaceBack(){for(NativeEditorController editor:editors.values())if(editor instanceof StatusBarEditorController){((StatusBarEditorController)editor).workspaceBack();return;}}
     void statusWorkspaceAncestor(String route){for(NativeEditorController editor:editors.values())if(editor instanceof StatusBarEditorController){((StatusBarEditorController)editor).workspaceAncestor(route);return;}}
     private void render(int previousY){
+        if(refreshRatePanel!=null){refreshRatePanel.stop();refreshRatePanel=null;}
         stopRecentsRadiusRange();recentsRadiusSlider=null;recentsRadiusValue=null;recentsRadiusStatus=null;
         recentsRadiusRange=null;recentsRadiusLoading=true;
         if(liftArcEditor!=null){liftArcEditor.onDestroy();liftArcEditor=null;}
@@ -223,7 +225,7 @@ public class EnhancementSettingsActivity extends Activity implements NativeEdito
                 addSectionFeatures(card,features);
             }
             String id=selected==null?group:selected.id;
-            if(selected!=null&&!selected.deviceSettings.isEmpty())DeviceSettingsActions.add(this,ui,category(id,title),worker,selected.deviceSettings.toArray(new String[0]));
+            if(selected!=null&&!selected.deviceSettings.isEmpty())refreshRatePanel=DeviceSettingsActions.add(this,ui,category(id,title),worker,selected.deviceSettings.toArray(new String[0]));
             if("collab_audio".equals(id))CollabAudioImporter.addAction(this,ui,category(id,title),worker);
         }
         addRelated(route);
@@ -1139,8 +1141,8 @@ public class EnhancementSettingsActivity extends Activity implements NativeEdito
         if(request!=84||result!=RESULT_OK||data==null||data.getData()==null||fontKey==null)return;
         String key=fontKey;worker.execute(()->{try(InputStream in=getContentResolver().openInputStream(data.getData())){if(in==null)throw new IllegalArgumentException("无法打开文件");String reference=ManagedFont.importFile(this,in);runOnUiThread(()->{if(isDestroyed())return;change(key,reference,controls.get(key));refreshInput(key,reference);});}catch(Exception error){runOnUiThread(()->{if(!isDestroyed())toast("字体未导入："+error.getMessage());});}});
     }
-    @Override protected void onResume(){super.onResume();if(ModuleHierarchy.isRestricted(ModuleNavigation.route(this))&&!HiddenEntrySession.isUnlocked()){finish();return;}if(resumedDirectory&&(isApplicationDirectory()||"group/audio/volume_position".equals(ModuleNavigation.route(this)))){ScrollView scroll=scrollView();render(scroll==null?0:scroll.getScrollY());}resumedDirectory=true;refreshIslandMaster();if(extraDimTile!=null)extraDimTile.refresh();refreshUpdateLinks();startRecentsRadiusRange();refreshMemoryPosition();if(liftArcEditor!=null)liftArcEditor.onResume();for(NativeEditorController editor:editors.values())editor.onResume();}
-    @Override protected void onPause(){stopRecentsRadiusRange();if(liftArcEditor!=null)liftArcEditor.onPause();for(NativeEditorController editor:editors.values())editor.onPause();flush();super.onPause();}
+    @Override protected void onResume(){super.onResume();if(ModuleHierarchy.isRestricted(ModuleNavigation.route(this))&&!HiddenEntrySession.isUnlocked()){finish();return;}if(resumedDirectory&&(isApplicationDirectory()||"group/audio/volume_position".equals(ModuleNavigation.route(this)))){ScrollView scroll=scrollView();render(scroll==null?0:scroll.getScrollY());}resumedDirectory=true;refreshIslandMaster();if(extraDimTile!=null)extraDimTile.refresh();refreshUpdateLinks();startRecentsRadiusRange();refreshMemoryPosition();if(liftArcEditor!=null)liftArcEditor.onResume();if(refreshRatePanel!=null)refreshRatePanel.start();for(NativeEditorController editor:editors.values())editor.onResume();}
+    @Override protected void onPause(){if(refreshRatePanel!=null)refreshRatePanel.stop();stopRecentsRadiusRange();if(liftArcEditor!=null)liftArcEditor.onPause();for(NativeEditorController editor:editors.values())editor.onPause();flush();super.onPause();}
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);ui.saveState(state);if(islandEditor!=null)islandEditor.saveState(state);state.putString("fontKey",fontKey);state.putString("pendingEditor",pendingEditor);
         if(cleanupIconEditor!=null)state.putBundle("cleanupIcon",cleanupIconEditor.state());
         state.putBundle("batteryHealth",inputSession.batteryHealth.save());

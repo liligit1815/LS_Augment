@@ -145,7 +145,7 @@ public final class FeatureHelp {
             case "development_settings_enabled": return "直接读取和修改手机的开发者选项总开关。开启后可在手机系统设置中使用开发者功能。";
             case "adb_enabled": return "直接读取和修改系统 USB 调试开关，决定是否允许电脑通过 ADB 调试手机。电脑授权仍由系统管理；关闭后当前 USB 调试连接会断开。";
             case "adb_install_enabled": return "直接读取和修改原厂 USB 安装开关，控制电脑通过 USB 安装应用的资格。原厂账号验证是否跳过由“USB 安装免账号验证”另行控制。";
-            case "lock_refresh_rate": return "直接读取和修改原厂“锁定刷新率”开关，不在此指定具体的 Hz 数值。实际刷新率继续由当前系统、屏幕和应用支持情况决定。";
+            case "lock_refresh_rate": return "选择具体档位会同时开启锁定。关闭锁定会保留档位，选择“智能切换”可让系统自动调节。需要授予红魔 Duo Root 权限。\n\n只列出原厂服务和当前分辨率都支持的档位。红魔 11 的 165 Hz 需要匹配的 DTBO，Duo 不刷写镜像。进入原厂刷新率页面可能重置选择，可返回这里重新设置。\n\n“当前”是 Android 报告的内屏模式，游戏帧率取决于应用和设备负载。息屏、省电和温控仍可能降低刷新率。";
             default: throw new IllegalArgumentException("Unknown device setting: " + key);
         }
     }

@@ -110,9 +110,9 @@ public final class TestControlCenterSliderGlassTheme {
 
         void refresh(boolean themeFirst) throws Exception {
             // Exercise both pre-draw listener orders; neither owner may undo the other's colors.
-            if (themeFirst) theme.refresh(seek, icon);
+            if (themeFirst) theme.refresh(seek, icon, FeatureSettings.active);
             panel.getViewTreeObserver().draw();
-            if (!themeFirst) theme.refresh(seek, icon);
+            if (!themeFirst) theme.refresh(seek, icon, FeatureSettings.active);
             verify();
         }
 
@@ -122,11 +122,12 @@ public final class TestControlCenterSliderGlassTheme {
                     name + ": native progress identity retained");
             check(nativeFill.getLevel() == 4700 && seek.getProgress() == 47 && seek.getMin() == 0 && seek.getMax() == 100,
                     name + ": native clipping level and range retained");
-            check(dark ? seek.getProgressTintList().getDefaultColor() == 0xff555b63 : seek.getProgressTintList() == nativeFillTint,
-                    name + ": progress switches between dark and original color");
+            boolean themed = dark && FeatureSettings.active;
+            check(themed ? seek.getProgressTintList().getDefaultColor() == 0xff555b63 : seek.getProgressTintList() == nativeFillTint,
+                    name + ": only night glass may tint progress");
             ColorStateList ink = icon instanceof ImageView ? ((ImageView) icon).getImageTintList() : icon.getBackgroundTintList();
-            check(dark ? ink.getDefaultColor() == 0xfff2f3f5 : ink == nativeIconTint, name + ": icon color restored in day mode");
-            if (dark && icon instanceof CompoundButton) check(ink.isStateful(), name + ": automatic brightness state color retained");
+            check(themed ? ink.getDefaultColor() == 0xfff2f3f5 : ink == nativeIconTint, name + ": icon follows glass ownership");
+            if (themed && icon instanceof CompoundButton) check(ink.isStateful(), name + ": automatic brightness state color retained");
             if (FeatureSettings.active) {
                 LiquidGlassDrawable material = glass();
                 check(material.light == dark, name + ": GLASS TRACK MUST FOLLOW NIGHT MODE WITHOUT A TEXT LABEL");
@@ -140,15 +141,14 @@ public final class TestControlCenterSliderGlassTheme {
             } else {
                 check(layers.findDrawableByLayerId(android.R.id.background) == nativeTrack && frame.getBackground() == nativeFrame,
                         name + ": glass off restores native track and frame identities");
-                check(dark ? seek.getProgressBackgroundTintList().getDefaultColor() == 0xff24272c
-                        : seek.getProgressBackgroundTintList() == nativeTrackTint, name + ": glass off keeps correct track theme");
+                check(seek.getProgressBackgroundTintList() == nativeTrackTint, name + ": glass off restores native track tint");
             }
         }
 
         void toggle(boolean enabled, boolean themeFirst) throws Exception {
             LiquidGlassDrawable old = FeatureSettings.active ? glass() : null;
             FeatureSettings.active = enabled;
-            if (themeFirst) theme.refresh(seek, icon);
+            if (themeFirst) theme.refresh(seek, icon, FeatureSettings.active);
             FeatureSettings.changed();
             refresh(themeFirst);
             if (!enabled && old != null) check(old.released, name + ": switch off releases glass");
@@ -242,10 +242,49 @@ public final class TestControlCenterSliderGlassTheme {
             Drawable drawable = missing == 0 ? new Drawable() : new LayerDrawable();
             if (drawable instanceof LayerDrawable) ((LayerDrawable) drawable).layers.remove(missing);
             seek.progress = drawable;
-            theme.refresh(seek, null);
+            theme.refresh(seek, null, true);
             check(!theme.dark && seek.getProgressTintList() == null && seek.getProgressDrawable() == drawable,
                     "missing standard layers remain native");
         }
+    }
+
+    private static void nativeNightColors() {
+        SeekBar seek = new SeekBar();
+        CompoundButton icon = new CompoundButton();
+        ControlCenterSliderTheme theme = new ControlCenterSliderTheme();
+        night(seek, true);
+        seek.progress = new LayerDrawable();
+        for (ColorStateList fill : new ColorStateList[]{null, ColorStateList.valueOf(0xffffffff), ColorStateList.valueOf(0xff48b1e4)}) {
+            seek.setProgressTintList(fill);
+            for (int i = 0; i < 50; i++) theme.refresh(seek, icon, false);
+            check(seek.getProgressTintList() == fill && seek.getProgressBackgroundTintList() == null
+                    && icon.getBackgroundTintList() == null, "fresh night slider keeps OEM colors without glass");
+            theme.refresh(seek, icon, true);
+            check(seek.getProgressTintList().getDefaultColor() == 0xff555b63, "night glass opts into contrast");
+            theme.refresh(seek, icon, false);
+            check(seek.getProgressTintList() == fill && icon.getBackgroundTintList() == null,
+                    "glass off restores the exact OEM tint, including null");
+        }
+
+        ColorStateList newFill = ColorStateList.valueOf(0xff0bad87);
+        ColorStateList newIcon = ColorStateList.valueOf(0xffcda002);
+        for (boolean refreshBeforeDisable : new boolean[]{false, true}) {
+            seek.setProgressTintList(null);
+            icon.setBackgroundTintList(null);
+            theme.refresh(seek, icon, true);
+            seek.progress = new LayerDrawable();
+            seek.setProgressTintList(newFill);
+            icon.setBackgroundTintList(newIcon);
+            if (refreshBeforeDisable) theme.refresh(seek, icon, true);
+            theme.refresh(seek, icon, false);
+            check(seek.getProgressTintList() == newFill && icon.getBackgroundTintList() == newIcon,
+                    "disable preserves newer OEM colors across a drawable replacement");
+        }
+        theme.refresh(seek, icon, true);
+        seek.progress = new Drawable();
+        theme.refresh(seek, icon, true);
+        check(seek.getProgressTintList() == newFill && icon.getBackgroundTintList() == newIcon,
+                "loss of required layers restores the last native colors");
     }
 
     public static void main(String[] args) throws Exception {
@@ -254,6 +293,7 @@ public final class TestControlCenterSliderGlassTheme {
             lifecycle(kind, false);
         }
         missingLayers();
+        nativeNightColors();
         System.out.println("PASS slider theme + glass lifecycle: " + checks
                 + " checks (production hooks; Android facade; no device or GPU execution)");
     }

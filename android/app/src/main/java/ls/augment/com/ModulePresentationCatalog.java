@@ -30,7 +30,7 @@ public final class ModulePresentationCatalog {
         new Category("liquid","液冷控制","跟随原厂开关，固定液冷流速或使用极限档","fan","fan",1),
         new Category("connectivity","网络与连接","USB 文件传输、调试、NFC、Wi-Fi 与飞行模式","files",null,16),
         new Category("apps","应用管理","安装、下载、双开、默认打开与应用隐藏","installer",null,15),
-        new Category("system_settings","系统设置","系统更新、竞技键、电池与显示休眠","settings",null,14),
+        new Category("system_settings","系统设置","系统更新、竞技键、电池、刷新率与休眠","settings",null,14),
         new Category("health","小米运动健康","账号绑定、步数倍率、随机计划与每日上限","health","apps",4)
     ));
     public static List<Category> categories(){return CATEGORIES;}

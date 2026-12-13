@@ -31,7 +31,7 @@ HEALTH_NAMES = ("databases/ls_augment_steps_v1.db", "databases/ls_augment_steps_
 LAUNCHER_NAMES = ("ls_augment_launcher_grid_state.xml", "ls_augment_launcher_grid_state.xml.bak",
                   "ls_augment_launcher_pages.xml", "ls_augment_launcher_pages.xml.bak")
 SETTINGS_KEYS = {"global": ("development_settings_enabled", "adb_enabled"),
-                 "system": ("adb_install_enabled", "lock_refresh_rate", "ringtone", "notification_sound", "alarm_alert"),
+                 "system": ("adb_install_enabled", "lock_refresh_rate", "refresh_rate_mode", "ringtone", "notification_sound", "alarm_alert"),
                  "secure": ("reduce_bright_colors_activated", "reduce_bright_colors_level", "ls_augment_extra_dim_owned")}
 
 
