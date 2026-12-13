@@ -3,15 +3,15 @@
   "appId": "redmagic-duo",
   "packageName": "ls.augment.com",
   "release": {
-    "versionCode": 20959,
-    "versionName": "2.0.0-alpha1-test20959",
+    "versionCode": 20961,
+    "versionName": "2.0.0-alpha1-test20961",
     "minSdk": 35,
-    "publishedAt": "2026-12-13T02:45:20Z",
-    "notes": "- 新增液冷控制，可固定慢、中、快档，驱动匹配时可选极限档。液冷启停跟随原厂开关，关闭固定后恢复原厂调节。\n- 自定义时钟新增日地支（J）、日干支（JJ）和农历月地支（n）。\n- 状态栏实时监控按整秒刷新，间隔可选 1～5 秒，减少温度、电流、功率和自定义网速的显示延迟。\n- 修复亮屏后时钟更新不及时、双行时钟透明度异常和温度单位显示错误。\n- 修复灵动岛歌词与标题重叠的问题，优化展开和收起时的歌词切换。\n- 修复极速连点安全锁状态显示不一致的问题，改善切回游戏后 AI 触发器的识别与恢复。\n- 优化反馈页返回操作，随附日志可记录近期功能异常，方便定位问题。\n- 更新后请重启手机。",
+    "publishedAt": "2026-12-13T15:06:00Z",
+    "notes": "- 新增刷新率管理，可在「系统设置 → 显示与休眠」中锁定内屏支持的刷新率或恢复智能切换，需 Root 权限。红魔 11 使用 165 Hz 需匹配的修改版 DTBO。\n- 修复启用 SystemUI 作用域后，深色模式下控制中心亮度条变暗的问题。\n- 液冷检测问题暂未修复，原因是部分版本的原厂风扇应用（NBFAN.apk）与模块不兼容。\n- 灵动岛无法使用的问题暂未修复，原因是部分系统版本的灵动岛接口存在兼容性异常。\n- 更新后请重启手机。",
     "apk": {
-      "url": "https://github.com/liligit1815/lispacerelease/releases/download/redmagic-duo-v20959/redmagic-duo-20959.apk",
-      "size": 17149672,
-      "sha256": "fe80a07f20ccbfc85140f01d737f7574a0754e775ccab7a7e9d81a2e070954c7",
+      "url": "https://github.com/liligit1815/lispacerelease/releases/download/redmagic-duo-v20961/redmagic-duo-20961.apk",
+      "size": 17172288,
+      "sha256": "2abdffc75f90e54a84fbaa550c31ab7c56ca977f5c428159a86d4c505ceb1c67",
       "certificateSha256": "4e5c23c41de3d7d56f120309e9fe8dab7d53483c50ef18a176e00558abf7b8cb"
     }
   }
