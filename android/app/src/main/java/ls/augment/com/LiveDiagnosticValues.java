@@ -11,6 +11,8 @@ final class LiveDiagnosticValues {
     private static final int MAX_DISPLAYS = 16;
     private static final long REFRESH_MS = 15000, REQUEST_MS = 8000;
     private static final LinkedHashMap<String,Entry> entries = new LinkedHashMap<>();
+    private static volatile Runnable notifier;
+    static void setNotifier(Runnable value) { notifier = value; }
     private static final class Entry {
         final String value, evidence;
         final long received = SystemClock.elapsedRealtime();
@@ -18,15 +20,17 @@ final class LiveDiagnosticValues {
     }
     private static final class Request {
         long token, deadline;
-        void request(String key) {
+        boolean request(String key) {
             long now = SystemClock.elapsedRealtime();
             Entry e = entries.get(key);
             if ((e == null || now - e.received >= REFRESH_MS) && now >= deadline) {
                 token++; deadline=now+REQUEST_MS;
+                return true;
             }
+            return false;
         }
     }
-    private static final Request lift = new Request(), gesture = new Request();
+    private static final Request lift = new Request(), gesture = new Request(), competitive = new Request();
     static boolean owns(String key) {
         return CompetitiveKeyOptions.READY.equals(key) || LiftArcOptions.STATUS.equals(key) || AtomicWorkbenchConfig.READY.equals(key) || homeKey(key);
     }
@@ -48,14 +52,23 @@ final class LiveDiagnosticValues {
         }
         entries.put(key,new Entry(value,evidence));
     }
-    static synchronized String read(String key) {
-        if (LiftArcOptions.STATUS.equals(key)) lift.request(key);
-        if (AtomicWorkbenchConfig.READY.equals(key)) gesture.request(key);
-        Entry entry=entries.get(key);
-        if(entry!=null && key.startsWith(HOME) && SystemClock.elapsedRealtime()-entry.received>15000){
-            entries.remove(key);return "";
+    static String read(String key) {
+        boolean requested = false;
+        String value;
+        synchronized (LiveDiagnosticValues.class) {
+            if (LiftArcOptions.STATUS.equals(key)) requested = lift.request(key);
+            if (AtomicWorkbenchConfig.READY.equals(key)) requested = gesture.request(key);
+            if (CompetitiveKeyOptions.READY.equals(key)) requested = competitive.request(key);
+            Entry entry=entries.get(key);
+            if (entry!=null && key.startsWith(HOME) && SystemClock.elapsedRealtime()-entry.received>15000) {
+                entries.remove(key);
+                return "";
+            }
+            value=entry==null?"":entry.value;
         }
-        return entry==null?"":entry.value;
+        Runnable signal = notifier;
+        if (requested && signal != null) signal.run();
+        return value;
     }
     static synchronized String evidence(String key) {
         Entry entry=entries.get(key); return entry==null?"{}":entry.evidence;
@@ -71,6 +84,6 @@ final class LiveDiagnosticValues {
     static synchronized void copyTo(Map<String,Object> values) {
         for(Map.Entry<String,Entry> e:entries.entrySet())values.put(e.getKey(),e.getValue().value);
     }
-    static synchronized void clear() { entries.clear(); lift.deadline=gesture.deadline=0; }
+    static synchronized void clear() { entries.clear(); lift.deadline=gesture.deadline=competitive.deadline=0; }
     private LiveDiagnosticValues() {}
 }

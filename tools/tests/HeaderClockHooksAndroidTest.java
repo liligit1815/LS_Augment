@@ -44,6 +44,35 @@ public class HeaderClockHooksAndroidTest {
             call(state[0],"close");call(state[1],"detach");
         }
     }
+    @Config(qualifiers="w1080dp-h2880dp-port-mdpi")
+    @Test public void secondsPauseUntilVisibleAndRestoreNativeOwnership()throws Exception{
+        init();HeaderClockAndroidTest.Model m=new HeaderClockAndroidTest.Model(988,2688,false,1);
+        try(var activity=org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()){
+            activity.get().setContentView(m.root);activity.visible();
+            Object[] state=attach(m);clockOptions(1);frame(m,state);call(state[1],"onPreDraw");
+            Rect visible=new Rect();
+            assertTrue("clock must fit the actual activity window",m.clock.getGlobalVisibleRect(visible)&&visible.width()==m.clock.getWidth());
+            assertTrue("valid viewport keeps seconds enabled",m.clock.mShowSeconds);
+            Field timer=state[1].getClass().getDeclaredField("tickOwner");timer.setAccessible(true);
+            Object owner=timer.get(state[1]);assertNotNull("visible clock scheduled",owner);
+            for(int i=0;i<60;i++)call(state[1],"onPreDraw");
+            assertSame("one callback regardless of frame count",owner,timer.get(state[1]));
+            m.header.setVisibility(View.INVISIBLE);assertEquals(true,call(state[1],"onPreDraw"));
+            assertNull(timer.get(state[1]));assertFalse("module seconds also stop in native clock",m.clock.mShowSeconds);
+            m.header.setVisibility(View.VISIBLE);m.layout();call(state[1],"onPreDraw");
+            assertNotNull(timer.get(state[1]));assertTrue(m.clock.mShowSeconds);
+            m.header.setAlpha(0f);call(state[1],"onPreDraw");assertNull(timer.get(state[1]));
+            m.header.setAlpha(1f);call(state[1],"onPreDraw");assertNotNull(timer.get(state[1]));
+            clockOptions(0);frame(m,state);assertNull(timer.get(state[1]));
+            call(state[0],"close");call(state[1],"detach");
+            assertNull(timer.get(state[1]));
+            m=new HeaderClockAndroidTest.Model(988,2688,false,1);m.clock.mShowSeconds=true;
+            activity.get().setContentView(m.root);state=attach(m);clockOptions(1);frame(m,state);
+            m.header.setVisibility(View.GONE);call(state[1],"onPreDraw");
+            assertNull(timer.get(state[1]));assertTrue("pre-existing OEM seconds untouched",m.clock.mShowSeconds);
+            call(state[0],"close");call(state[1],"detach");
+        }
+    }
     @Test public void nativePendingLayoutNeverCancelsShadeDraw()throws Exception{
         init();HeaderClockAndroidTest.Model m=new HeaderClockAndroidTest.Model(988,2688,false,1);
         try(var activity=org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()){

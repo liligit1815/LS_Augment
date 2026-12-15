@@ -6,7 +6,7 @@ behavioral negative control against the pre-finding actual AppConfig source.
 """
 import argparse
 from pathlib import Path
-import re
+import os
 import subprocess
 import tempfile
 
@@ -26,12 +26,11 @@ def main():
     sources = dict(scope['sources'])
     # The behavior under test is real, including normalization and runtime-key
     # exclusion. Replace the earlier async fixture's lightweight schema doubles.
-    runner = (ROOT / 'tools/run-java-tests.sh').read_text(encoding='utf-8')
-    production = [ROOT / p for p in re.findall(r'"\$ROOT/([^"]+\.java)"', runner)
-                  if p.startswith('android/app/src/main/')]
-    for source in production:
-        sources.pop('ls/augment/com/' + source.name, None)
-    sources.pop('ls/augment/com/ConfigSnapshot.java', None)
+    # Let javac resolve transitive sources directly, including retired island keys.
+    for name in ('ConfigSchema', 'ConfigSnapshot', 'IslandSceneRegistry', 'NativeIslandSceneOptions',
+                 'SystemUiOptions', 'CompetitiveKeyOptions', 'LauncherOptions', 'FanCalibrationData',
+                 'ShoulderQuickSwitchPolicy'):
+        sources.pop('ls/augment/com/' + name + '.java', None)
     sources.pop('ls/augment/com/TestAppConfigAsync.java', None)
     sources['ls/augment/com/TestHideUserConfigRaw.java'] = r'''package ls.augment.com;
 import android.content.*;import java.util.*;import java.util.concurrent.*;
@@ -46,7 +45,8 @@ public final class TestHideUserConfigRaw {
    try {
     var shared=AppConfig.class.getDeclaredField("sharedConfig");shared.setAccessible(true);shared.set(null,null);
     FakeContext context=new FakeContext();
-    context.prefs(AppConfig.PREFS).edit().putString(AppConfig.HIDE_TARGETS,raw).commit();
+    context.prefs(AppConfig.PREFS).edit().putString(AppConfig.HIDE_TARGETS,raw)
+        .putString(ConfigSchema.HIDE_MASTER,"1").putString(ConfigSchema.AUTOMATION_ENABLED,"1").commit();
     AppConfig config=new AppConfig(context);
     check(config.get(AppConfig.HIDE_TARGETS).equals(raw),"getter lost exact evidence");
     check(config.snapshot().get(AppConfig.HIDE_TARGETS).equals(raw),"export snapshot lost evidence");
@@ -57,6 +57,9 @@ public final class TestHideUserConfigRaw {
     check(context.prefs(AppConfig.PREFS).disk.get(AppConfig.HIDE_TARGETS).equals(raw),"ordinary save overwrote raw evidence");
     check(config.get(AppConfig.HIDE_TARGETS).equals(raw)&&config.snapshot().get(AppConfig.HIDE_TARGETS).equals(raw),"save changed current/export view");
     check(config.configSnapshot().revision>before.revision,"runtime snapshot was replaced by safe defaults");
+    long paused=config.configSnapshot().revision;
+    check(config.save(Map.of(ConfigSchema.HIDE_MASTER,"0",ConfigSchema.AUTOMATION_ENABLED,"0")).success
+          &&config.configSnapshot().revision==paused,"repeated pause changed revision");
     check(!config.save(Map.of(ConfigSchema.STORE_DOWNLOAD_COUNT,"invalid")).success,"other schema validation weakened");
     passed++;System.out.println("PASS raw selection len="+raw.length()+" prefix="+raw.substring(0,Math.min(36,raw.length())).replace('\n',' '));
    }catch(Throwable error){failed++;System.out.println("FAIL raw selection len="+raw.length()+": "+error);}
@@ -76,11 +79,10 @@ public final class TestHideUserConfigRaw {
         # Preserve the declared class filename even for an arbitrary snapshot path.
         app = work / 'ls/augment/com/AppConfig.java'
         app.write_bytes(args.app_source.read_bytes())
-        files += [app, *production, *[SRC / name for name in (
-            'ConfigSnapshot.java', 'FrameworkConfigSync.java', 'DurablePreferences.java',
-            'RuntimeStateStore.java', 'RemoteConfig.java', 'ResetWriteFence.java')]]
+        files.append(app)
         subprocess.run(['javac', '--release', '17', '-encoding', 'UTF-8', '-d', folder,
-                        *map(str, dict.fromkeys(files))], check=True, timeout=40)
+                        '-sourcepath', folder + os.pathsep + str(ROOT / 'android/app/src/main/java'),
+                        *map(str, files)], check=True, timeout=60)
         return subprocess.run(['java', '-cp', folder, 'ls.augment.com.TestHideUserConfigRaw'],
                               timeout=15).returncode
 

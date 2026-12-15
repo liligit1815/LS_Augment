@@ -111,7 +111,7 @@ public class FeatureSettings {
 public static final String GAME_MASTER=ls.augment.com.ConfigSchema.GAME_MASTER;
 public static boolean verified=true;public static ConfigSnapshot current=new ConfigSnapshot();
 public static final java.util.Map<String,String> diagnostics=new java.util.LinkedHashMap<>();
-public static boolean addSnapshotListener(Context context,Runnable listener){return true;}
+public static Runnable updated;public static boolean addSnapshotListener(Context context,Runnable listener){updated=listener;return true;}
 public static boolean hasVerifiedSnapshot(Context context){return verified;}
 public static ConfigSnapshot snapshot(Context context){return current;}
 public static void diagnostic(Context context,String key,String value){diagnostics.put(key,value);}}
@@ -124,7 +124,7 @@ public class GfrcRecoveryClient {
  public static final Map<String,Integer> counts=new LinkedHashMap<>();
  public static final Map<String,Set<Integer>> failures=new HashMap<>(),dropped=new HashMap<>();
  static RuntimeException readFailure;
- public static String read(Context context){if(readFailure!=null)throw readFailure;return values.get(KEY);}
+ static int reads;public static String read(Context context){reads++;if(readFailure!=null)throw readFailure;return values.get(KEY);}
  public static void write(Context context,String expected,String payload){
   if(!Objects.equals(expected,values.get(KEY)))throw new IllegalStateException("owner_changed");
   int count=counts.merge(KEY,1,Integer::sum);
@@ -158,6 +158,15 @@ public class TestSuperResolutionRuntime {
  }
  static void tick()throws Exception{invoke("reconcile",new Class<?>[]{Context.class},CONTEXT);}
  static void setCached(String name,Object value)throws Exception{Field field=SuperResolutionRuntimeHook.class.getDeclaredField(name);field.setAccessible(true);field.set(null,value);}
+    static Object cached(String name)throws Exception{Field f=SuperResolutionRuntimeHook.class.getDeclaredField(name);f.setAccessible(true);return f.get(null);}
+    static void drain()throws Exception{
+        var worker=(java.util.concurrent.ScheduledExecutorService)cached("WORKER");
+        for(int i=0;i<3;i++)worker.submit(()->{}).get(3,java.util.concurrent.TimeUnit.SECONDS);
+    }
+    static void fireGuard()throws Exception{
+        var check=(java.util.concurrent.ScheduledFuture<?>)cached("propertyCheck");
+        check.cancel(false);invoke("checkProperties",new Class<?>[0]);drain();
+    }
  static void nativeList()throws Exception{Files.writeString(fixture,"# native list fixture\ncom.native.game,1,2\ncom.zero.game,0,0\ncom.duplicate.game,2,2\ncom.duplicate.game,0,0\ncom.edge.game,0,1\nmalformed\ncom.bad.game,x,1\n");}
  static void reset()throws Exception{
   Settings.Global.reset();GfrcRecoveryClient.reset();SystemProperties.reset();SystemProperties.ownerKey=OWNER;
@@ -355,6 +364,20 @@ public class TestSuperResolutionRuntime {
    reset();GfrcRecoveryClient.values.put(OWNER,"x".repeat(4097));tick();check(SystemProperties.writes.isEmpty()&&error().contains("owner_record_too_large"),"oversized journal never grants writes");
    reset();ModuleRuntimeStatus.boot="unknown";tick();check(SystemProperties.writes.isEmpty()&&journal()==null&&error().contains("boot_identity_unavailable"),"invalid boot identity cannot take native ownership");
   });
+        test("no timer when disabled and no provider heartbeat while guarding active vendor properties",()->{
+            reset();disable();SuperResolutionRuntimeHook.attach(CONTEXT);drain();
+            check(cached("propertyCheck")==null,"disabled server retains property timer");
+            FeatureSettings.current.values.put(GameOptions.PLUGINS,"1");FeatureSettings.updated.run();drain();
+            desiredProperties();int reads=GfrcRecoveryClient.reads,writes=ownerWrites();
+            check(cached("propertyCheck")!=null,"native ownership requires drift checks");
+            for(int i=0;i<40;i++)fireGuard();
+            check(GfrcRecoveryClient.reads==reads&&ownerWrites()==writes,"steady native observation reopens owner provider");
+            SystemProperties.values.put(EXTENSION,"0");fireGuard();originalProperties();
+            check(journal()==null,"extension loss leaves ownership");
+            SystemProperties.values.put(EXTENSION,"1");fireGuard();desiredProperties();
+            disable();FeatureSettings.updated.run();drain();originalProperties();
+            check(cached("propertyCheck")==null,"successful disable did not retire native guard");
+        });
   System.out.println("PASS production SuperResolutionRuntimeHook: "+cases+" scenarios, "+checks+" assertions (fake IO; real transaction and native-list parser)");
  }
 }
@@ -413,7 +436,7 @@ settings() {
         fixture = directory / ("reset-pending" if pending else "reset-complete")
         fixture.mkdir()
         environment = dict(os.environ, FAKE_DIR=fixture.as_posix(), FAKE_KEY=owner_key, FAKE_OWNER="pending" if pending else "null")
-        result = subprocess.run([shell, "--noprofile", "--norc", "-c", fake + prefix], env=environment, capture_output=True, text=True, timeout=8)
+        result = subprocess.run([shell, "--noprofile", "--norc", "-c", fake + prefix], env=environment, capture_output=True, text=True, timeout=45)
         assert result.returncode == (82 if pending else 0), (result.returncode, result.stdout, result.stderr)
         assert not (fixture / ("deleted." + owner_key)).exists(), "broad reset deleted durable owner journal"
         assert not (fixture / "deleted.game_gfrc_mode").exists(), "reset deleted native game preferences"

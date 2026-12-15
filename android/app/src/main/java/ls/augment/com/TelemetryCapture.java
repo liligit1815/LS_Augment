@@ -92,7 +92,12 @@ final class TelemetryCapture {
         if (active == null || active.deadline <= SystemClock.elapsedRealtime()) active = new Window();
         return active;
     }
-    static Map<String,String> collect() { return finish(begin()); }
+    static Map<String,String> collect(Runnable notifyHosts) {
+        Window window = begin();
+        // Publish the token before notifying. A host can answer immediately on another thread.
+        notifyHosts.run();
+        return finish(window);
+    }
     static synchronized Map<String,String> finish(Window w) {
         while (active == w) {
             long left = w.deadline - SystemClock.elapsedRealtime();

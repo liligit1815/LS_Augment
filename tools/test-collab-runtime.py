@@ -8,12 +8,18 @@ SRC = ROOT / "android/app/src/main/java/ls/augment/com"
 
 files = {
     "android/content/Context.java": """package android.content;
-public class Context {public android.content.res.Resources getResources(){return new android.content.res.Resources();}public ClassLoader getClassLoader(){return getClass().getClassLoader();}public String getPackageName(){return "com.zte.beautify";}}
+public class Context {public Context createPackageContext(String p,int flags){throw new IllegalArgumentException();}public android.content.res.Resources getResources(){return new android.content.res.Resources();}public ClassLoader getClassLoader(){return getClass().getClassLoader();}public String getPackageName(){return "com.zte.beautify";}}
 """,
     "android/os/Build.java": "package android.os;public class Build{public static String DEVICE=\"NX809J\",MODEL=\"NX809J\";}",
     "android/os/Bundle.java": "package android.os;public class Bundle {}",
     "android/os/SystemClock.java": "package android.os;public class SystemClock {public static long now=1000;public static long elapsedRealtime(){return now;}}",
-    "android/content/res/Resources.java": "package android.content.res;public class Resources {public int getIdentifier(String n,String t,String p){return 99;}public String getString(int id){return \"native\";}public CharSequence getText(int id){return \"native\";}}",
+    "android/content/res/XmlResourceParser.java": """package android.content.res;
+public interface XmlResourceParser extends AutoCloseable {
+ int END_DOCUMENT=1,START_TAG=2;
+ int next(); String getName(); int getAttributeCount(); String getAttributeName(int i);String getAttributeValue(int i);void close();
+}
+""",
+    "android/content/res/Resources.java": "package android.content.res;public class Resources {public XmlResourceParser getXml(int id){throw new IllegalArgumentException();}public String getResourceTypeName(int id){return id==-1?\"layout\":\"drawable\";}public int getIdentifier(String n,String t,String p){return 99;}public String getString(int id){return \"native\";}public CharSequence getText(int id){return \"native\";}}",
     "android/graphics/Bitmap.java": "package android.graphics;public class Bitmap {}",
     "android/graphics/BitmapFactory.java": """package android.graphics;
 public class BitmapFactory {public static class Options {public boolean inJustDecodeBounds;public int outWidth,outHeight;}
@@ -89,7 +95,17 @@ public class FingerprintAnimProcess {public static final ArrayList<Object> origi
 """,
     "com/zte/fingerprint/theme/normal/Chisa.java": """package com.zte.fingerprint.theme.normal;
 public class Chisa {public static int creates;public static boolean missing;
+  public String fingerprintStyleFlag="21";
+  public int fingerprintAnimIconId=1,fingerprintDrawableId=2,fingerprintDefaultDrawableId=3;
  public Chisa create(android.content.Context context){creates++;return missing?null:this;}}
+""",
+    "com/zte/fingerprint/theme/normal/FightingVictoriousBuddha.java": """package com.zte.fingerprint.theme.normal;
+public class FightingVictoriousBuddha {
+ public String fingerprintStyleFlag="17";
+ public static boolean invalid;
+ public int fingerprintAnimIconId=1,fingerprintDrawableId=2,fingerprintDefaultDrawableId=3;
+ public FightingVictoriousBuddha create(android.content.Context c){if(invalid)fingerprintDrawableId=-1;return this;}
+}
 """,
     "ls/augment/com/hook/TestCollabRuntime.java": """package ls.augment.com.hook;
 import android.content.Context;import java.lang.reflect.*;import java.util.*;import ls.augment.com.*;
@@ -146,7 +162,7 @@ public class TestCollabRuntime {
   check(FeatureSettings.writes.get(FP_DIAG)==writes,"same missing style diagnosis is not rewritten");
   FeatureSettings.set(CollabOptions.FP_LTY,false);FeatureSettings.set(CollabOptions.FP_CHISA,true);FeatureSettings.set(CollabOptions.FP_FIGHTING,true);
   list=FingerprintAnimProcess.getAllFpAnim(context);
-  check(list.size()==2&&list.get(1) instanceof Chisa&&Chisa.creates==1&&FingerprintAnimProcess.original.size()==1,"original constructor-create contract appends to copied list");
+  check(list.size()==3&&list.get(2) instanceof com.zte.fingerprint.theme.normal.FightingVictoriousBuddha&&list.get(1) instanceof Chisa&&Chisa.creates==1&&FingerprintAnimProcess.original.size()==1,"original constructor-create contract appends to copied list");
   check(FeatureSettings.diagnostics.get(FP_DIAG).equals("native_list_ready"),"complete list clears old incomplete status");
   Chisa.missing=true;FingerprintAnimProcess.getAllFpAnim(context);
   check(FeatureSettings.diagnostics.get(FP_DIAG).equals("native_list_incomplete:Chisa"),"null native create result reported incomplete");Chisa.missing=false;
@@ -167,7 +183,7 @@ public class TestCollabRuntime {
 }
 
 for name in ("EnhancementOption.java", "CollabOptions.java", "CollabPolicy.java", "hook/CollabChargingFrame.java",
-             "hook/CollabUnlockHook.java", "hook/OemHooks.java", "hook/GoldFingerprintHook.java"):
+             "hook/CollabUnlockHook.java", "hook/CollabThemeResources.java", "hook/FingerprintCandidates.java", "hook/OemHooks.java", "hook/GoldFingerprintHook.java"):
     files["ls/augment/com/" + name] = (SRC / name).read_text(encoding="utf-8")
 
 with tempfile.TemporaryDirectory(prefix="lsa-collab-") as temp:

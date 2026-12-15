@@ -133,6 +133,20 @@ public final class TestDiagnosticBatchRetry {
   yes(TelemetryCapture.competitiveValue().startsWith("44;routes=2;pid=321;at="),"current route capability served from a live system call");
   TelemetryCapture.record(sys,"replacement-session",0);
   yes(TelemetryCapture.competitiveValue().isEmpty(),"PID reuse cannot inherit old routes");
+        Binder.pid=321;Binder.uid=1000;
+        Bundle registration=request("",1L);
+        registration.putString("snapshot",sys.toString());
+        registration.putString("telemetrySession","current");registration.putInt("competitiveRoutes",2);registration.putInt("competitiveBuild",44);
+        yes(DiagnosticStore.record(context,registration).getBoolean("ok")&&TelemetryCapture.competitiveValue().startsWith("44;routes=2;pid=321;"),"registration restores live routes in one authenticated call");
+        Map<String,String> captured=TelemetryCapture.collect(()->{
+            Bundle reply=new Bundle();
+            TelemetryCapture.decorate(reply,1000,321,"current");
+            long id=reply.getLong("telemetryCapture",0);
+            yes(id>0,"capture token visible before notification");
+            try{TelemetryCapture.record(sys.put("hooks",new JSONArray()),"current",id);}catch(Exception failure){throw new AssertionError(failure);}
+            SystemClock.now+=8001;
+        });
+        yes(captured.size()==1&&captured.containsKey("pid_321"),"notification-driven capture includes immediate reply");
   TelemetryCapture.Window bounded=TelemetryCapture.begin();
   JSONObject host=new JSONObject().put("pid",1).put("process","fixture").put("hooks",new JSONArray());
   TelemetryCapture.record(host,"new-host",bounded.token+1);

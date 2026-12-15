@@ -68,12 +68,17 @@ public ConstantState getConstantState(){return new ConstantState();}public stati
 "android/graphics/drawable/ClipDrawable.java": "package android.graphics.drawable;public class ClipDrawable extends Drawable {public static final int HORIZONTAL=1;public ClipDrawable(Drawable d,int g,int o){}}",
 "android/graphics/drawable/LayerDrawable.java": "package android.graphics.drawable;public class LayerDrawable extends Drawable {public LayerDrawable(Drawable[] d){}public void setId(int n,int id){}public void setLayerHeight(int n,int h){}public void setLayerGravity(int n,int g){}}",
 "android/view/Gravity.java": "package android.view;public class Gravity {public static final int LEFT=1,CENTER=2,CENTER_VERTICAL=4,FILL_HORIZONTAL=8;}",
+    "android/view/Display.java": """package android.view;public class Display {public static final int STATE_ON=2,STATE_UNKNOWN=0,STATE_VR=5;
+        public int state=STATE_ON;public int getState(){return state;}}""",
 "android/view/ViewTreeObserver.java": """package android.view;public class ViewTreeObserver {public interface OnPreDrawListener {boolean onPreDraw();}
 public final java.util.List<OnPreDrawListener> listeners=new java.util.ArrayList<>();public void addOnPreDrawListener(OnPreDrawListener l){listeners.add(l);}
 public void removeOnPreDrawListener(OnPreDrawListener l){listeners.remove(l);}public boolean isAlive(){return true;}}""",
 "android/view/View.java": """package android.view;import android.content.Context;public class View implements ViewParent {
 public static final int VISIBLE=0,INVISIBLE=4,GONE=8,ACCESSIBILITY_LIVE_REGION_NONE=0;public final Context context;
 public boolean attached=true,shown=true,enabled=true;public int visibility,width=200,height=80,id,clicks;public float alpha=1;
+    public final Display display=new Display();public int windowVisibility=VISIBLE;public boolean clipped;
+    public boolean getGlobalVisibleRect(android.graphics.Rect r){r.set(0,0,width,height);return !clipped&&width>0&&height>0;}
+    public int getWindowVisibility(){return windowVisibility;}public float getAlpha(){return alpha;}public Display getDisplay(){return display;}
 public ViewGroup parent;public ViewGroup.LayoutParams params=new ViewGroup.LayoutParams(-1,300);public android.graphics.drawable.Drawable background;
 public final ViewTreeObserver tree=new ViewTreeObserver();public final java.util.List<OnAttachStateChangeListener> listeners=new java.util.ArrayList<>();
 private final java.util.Map<Integer,Object> tags=new java.util.HashMap<>();private OnClickListener click;int pl,pt,pr,pb;
@@ -121,7 +126,7 @@ public void setProgressDrawable(android.graphics.drawable.Drawable d){}public vo
 public void setProgressTintList(android.content.res.ColorStateList c){}public void setThumbTintList(android.content.res.ColorStateList c){}}""",
 "android/widget/Toast.java": "package android.widget;public class Toast {public static final int LENGTH_SHORT=0;public static Toast makeText(android.content.Context c,String s,int n){return new Toast();}public void show(){}}",
 "ls/augment/com/hook/FeatureSettings.java": """package ls.augment.com.hook;import android.content.Context;import ls.augment.com.ConfigSchema;
-public class FeatureSettings {public static String evidence="";static String diagnosticValue(Context c,String k){return evidence;}public static boolean active,fixedActive;public static int fixedLevel=1,invalidations;public static long configRevision=10;public static final java.util.Set<Runnable> listeners=new java.util.HashSet<>();
+public class FeatureSettings {public static int evidenceReads;public static String evidence="";static String diagnosticValue(Context c,String k){evidenceReads++;return evidence;}public static boolean active,fixedActive;public static int fixedLevel=1,invalidations;public static long configRevision=10;public static final java.util.Set<Runnable> listeners=new java.util.HashSet<>();
 static boolean enabled(Context c,String k,boolean fallback){return ConfigSchema.FAN_TILE_ENHANCEMENT_ENABLED.equals(k)?active:ConfigSchema.FAN_FIXED_ENABLED.equals(k)?fixedActive:true;}
 static int integer(Context c,String k,int d,int min,int max){return ConfigSchema.FAN_FIXED_LEVEL.equals(k)?fixedLevel:d;}
 static String text(Context c,String k,String d){return d;}static boolean hasVerifiedSnapshot(Context c){return true;}
@@ -173,6 +178,8 @@ static Object uncheckedGet(Object o,String n){try{return get(o,n);}catch(Excepti
 static Object call(Object o,String n,Class<?>[] types,Object...args)throws Exception {Method m=o.getClass().getDeclaredMethod(n,types);m.setAccessible(true);return m.invoke(o,args);}
 static void call(Object o,String n)throws Exception {call(o,n,new Class<?>[0]);}
 static void workerBarrier()throws Exception {Field field=FanTileHook.class.getDeclaredField("WORKER");field.setAccessible(true);((ExecutorService)field.get(null)).submit(()->{}).get(1,TimeUnit.SECONDS);}
+    static Handler mainHandler()throws Exception {Field field=FanTileHook.class.getDeclaredField("MAIN");field.setAccessible(true);return (Handler)field.get(null);}
+    static void draw(CoolingFanPanel root){for(var listener:new java.util.ArrayList<>(root.tree.listeners))check(listener.onPreDraw(),"tile must not veto native drawing");}
 static Object state(CoolingFanPanel root)throws Exception {Class<?> c=Class.forName("ls.augment.com.hook.FanTileHook$Panel");Constructor<?> ctor=c.getDeclaredConstructor(ViewGroup.class);ctor.setAccessible(true);Object s=ctor.newInstance(root);root.setTag(0x7e0f0349,s);return s;}
 static void await(BooleanSupplier condition)throws Exception {long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(!condition.getAsBoolean()){Handler.drain();if(System.nanoTime()>end)throw new AssertionError("condition timed out");Thread.sleep(2);}Handler.drain();}
 static Object interceptArgs(AugmentModule module,String key,Object owner,Object[] args,Runnable nativeAction)throws Throwable {return module.hooks.get(key).interceptor.apply(new AugmentModule.Chain(){public Object getThisObject(){return owner;}public Object getArg(int n){return args[n];}public Object proceed(){nativeAction.run();return "native-result";}});}
@@ -287,8 +294,24 @@ check(visible(s)&&!enabled(s)&&root.mEditContainer.children.size()==5,"temporary
 check(((android.widget.CheckedTextView)get(s,"fixed")).isChecked()&&((android.widget.SeekBar)get(s,"slider")).getProgress()==3,"temporary provider failure preserves the last verified selected level");
 check(status(s).contains("暂时不可用"),"temporary provider failure reports an actionable unavailable state");
 context.resolver.failRead=false;call(s,"read");awaitReady(s);check(enabled(s),"provider recovery makes existing controls usable again without reopening");
+        for(int mode=0;mode<5;mode++){
+            root.shown=mode!=0;root.windowVisibility=mode==1?View.INVISIBLE:View.VISIBLE;root.alpha=mode==2?0:1;
+            root.display.state=mode==3?1:Display.STATE_ON;root.clipped=mode==4;
+            reads=context.resolver.reads;call(s,"read");Handler.drain();workerBarrier();
+            check(mainHandler().delayed.isEmpty()&&context.resolver.reads==reads,"hidden fan panel must not read or leave polling scheduled "+mode);
+            for(int i=0;i<10;i++)draw(root);
+            check(Handler.queue.isEmpty()&&root.tree.listeners.size()==2,"hidden panel must wait for a visible draw "+mode);
+            root.shown=true;root.windowVisibility=View.VISIBLE;root.alpha=1;root.display.state=Display.STATE_ON;root.clipped=false;
+            draw(root);draw(root);Handler.drain();workerBarrier();Handler.drain();
+            check(context.resolver.reads==reads+1&&mainHandler().delayed.size()==1,"resume exactly one sample and one visible timer "+mode);
+        }
 FeatureSettings.set(false);Build.DEVICE=Build.MODEL=Build.PRODUCT="NX769J";context.resolver.supported=true;reads=context.resolver.reads;FeatureSettings.set(true);Handler.drain();
 check(root.mEditContainer.children.size()==2&&context.resolver.reads==reads,"unverified device cannot show controls or access fan provider");
+        root.shown=false;int previousEvidence=FeatureSettings.evidenceReads;
+        call(s,"retryCapability");FeatureSettings.publish();Handler.drain();draw(root);
+        check(mainHandler().delayed.isEmpty()&&previousEvidence==FeatureSettings.evidenceReads,"no capability checks on hidden unsupported host");
+        root.shown=true;draw(root);Handler.drain();
+        check(mainHandler().delayed.size()==1&&FeatureSettings.evidenceReads>previousEvidence,"resume capability lookup on visible pre-draw");
 Build.DEVICE=Build.MODEL=Build.PRODUCT="NX819J";
 FeatureSettings.evidence="hardware_identity=firmware-other;capability=verified_levels_1_5;level_writes=1;fan_enable_writes=0";FeatureSettings.publish();Handler.drain();
 check(root.mEditContainer.children.size()==2&&context.resolver.reads==reads,"stale firmware evidence keeps native controls");
@@ -332,6 +355,7 @@ FILES["ls/augment/com/FanCapabilityEvidence.java"] = (SRC / "FanCapabilityEviden
 FILES["ls/augment/com/FanHardwareIdentity.java"]='package ls.augment.com;public class FanHardwareIdentity {public static String current(){return "firmware-test";}}'
 FILES["ls/augment/com/FanCalibrationData.java"] = (SRC / "FanCalibrationData.java").read_text(encoding="utf-8")
 FILES["ls/augment/com/hook/FanTileHook.java"] = hook
+FILES["ls/augment/com/hook/VisibleUiRefresh.java"] = (SRC / "hook/VisibleUiRefresh.java").read_text(encoding="utf-8")
 
 
 def java_tool(name):

@@ -29,7 +29,11 @@ SOURCES = {
 ''',
     "android/app/Activity.java": "package android.app;public class Activity {public boolean isChangingConfigurations(){return false;}}",
     "android/os/Bundle.java": "package android.os;public class Bundle {}",
+    'android/os/Handler.java': '''package android.os;public class Handler {public Handler(Object looper){}public void removeCallbacks(Runnable r){} public boolean post(Runnable r){r.run();return true;}}''',
+    'ls/augment/com/RuntimeStateStore.java': '''package ls.augment.com;class RuntimeStateStore {static int signals;static void requestEvidence(Object context,boolean export){signals++;}}''',
+    'ls/augment/com/LiveDiagnosticValues.java': '''package ls.augment.com;class LiveDiagnosticValues {static Runnable request;static void setNotifier(Runnable notifier){request=notifier;}}''',
     "android/app/Application.java": r'''package android.app;import android.content.Context;public class Application extends Context {
+    public Object getMainLooper(){return this;}
  public static String process="ls.augment.com";public static String getProcessName(){return process;}
  protected void attachBaseContext(Context c){data=c.data;pkg=c.pkg;info=c.info;}public void onCreate(){}public void registerActivityLifecycleCallbacks(ActivityLifecycleCallbacks c){}
  public interface ActivityLifecycleCallbacks {void onActivityStarted(Activity a);void onActivityStopped(Activity a);void onActivityCreated(Activity a,android.os.Bundle b);void onActivityResumed(Activity a);void onActivityPaused(Activity a);void onActivitySaveInstanceState(Activity a,android.os.Bundle b);void onActivityDestroyed(Activity a);}}

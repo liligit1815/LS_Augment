@@ -30,7 +30,7 @@ members = '\n'.join(member(settings, signature) for signature in (
     'private static long diagnosticWriteDelay',
     'private static ConfigSnapshot providerSnapshot'))
 constants = '\n'.join(re.findall(
-    r'private static final (?:int|long) (?:CACHE_MS|MAX_DIAGNOSTIC_CACHE|DIAGNOSTIC_RETRY_WINDOW_MS) = [^;]+;', settings))
+    r'private static final (?:int|long) (?:MAX_DIAGNOSTIC_CACHE|DIAGNOSTIC_RETRY_WINDOW_MS) = [^;]+;', settings))
 sampler = member(grid, 'void sample(Map<String,String> values,int tickEpoch)') + member(grid, 'void sampleNetwork(')
 assert 'FeatureSettings.addSnapshotListener(context' in audio
 
@@ -73,13 +73,13 @@ public final class RuntimeResourceBudgetTest {
  static final class HookTelemetry{static boolean detailEnabled(){return false;}static void event(String value){}static void event(String a,String b){}}
  static final class FeatureSettings {
   // CONSTANTS
-  static long cachedAt=SystemClock.now;static boolean verifiedSnapshot;
+  static boolean verifiedSnapshot;
   static ConfigSnapshot cachedSnapshot=new ConfigSnapshot();
   static final ConfigSnapshot.Reader PROVIDER_READER=new ConfigSnapshot.Reader();
   static String providerReadState="";static final Map<String,String> startupReadFailures=new HashMap<>();
   static void startupReadFailure(String a,String b,Throwable c){}
   static final String PROVIDER="provider";
-  static final AtomicLong invalidations=new AtomicLong(),diagnosticQueueFull=new AtomicLong(),diagnosticExpired=new AtomicLong();
+  static final AtomicLong diagnosticQueueFull=new AtomicLong(),diagnosticExpired=new AtomicLong();
   static final Object DIAGNOSTIC_QUEUE_LOCK=new Object();
   static final Map<String,PendingDiagnostic> DIAGNOSTICS=new ConcurrentHashMap<>();
   static final Map<String,String> DIAGNOSTIC_VALUES=new ConcurrentHashMap<>();
@@ -163,15 +163,15 @@ public final class RuntimeResourceBudgetTest {
   // TEMPERATURE
  }
  public static void main(String[] args){
-  Context context=new Context();FeatureSettings.cachedAt=SystemClock.now;
+  Context context=new Context();
   for(boolean verified:new boolean[]{false,true}){
    FeatureSettings.verifiedSnapshot=verified;FeatureSettings.refreshes=0;
    for(int i=0;i<100000;i++){FeatureSettings.snapshot(context);FeatureSettings.verifiedDisabled("off");}
    check(FeatureSettings.refreshes==0,"hot/cold getters must respect worker retry cadence");
   }
   SystemClock.now+=1000;FeatureSettings.snapshot(context);check(FeatureSettings.refreshes==0,"hot hooks must not reintroduce one-second polls");
-  SystemClock.now+=4000;FeatureSettings.snapshot(context);check(FeatureSettings.refreshes==1,"five-second missed-notification recovery");
-  FeatureSettings.cachedAt=SystemClock.now;FeatureSettings.invalidateSnapshot();check(FeatureSettings.refreshes==2,"notifications still refresh immediately");
+        SystemClock.now+=28_800_000;FeatureSettings.snapshot(context);check(FeatureSettings.refreshes==0,"idle time alone cannot request configuration");
+        FeatureSettings.invalidateSnapshot();check(FeatureSettings.refreshes==1,"notifications still refresh immediately");
   Bundle reply=new Bundle();reply.values.putAll(Map.of("ok",true,"snapshot","valid","schemaVersion",1,"revision",1L,"updatedAt",1L,"scope","device","checksum","valid"));context.reply=reply;
   check(FeatureSettings.providerSnapshot(context)!=null,"valid provider snapshot accepted");
   for(String key:List.of("schemaVersion","revision","updatedAt","scope","checksum")){

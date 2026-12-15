@@ -121,13 +121,13 @@ static class Position {}static class ParseResult {boolean valid;StatusBarLayoutS
 static ParseResult parse(String value){return new ParseResult();}Map<String,Position> positions(){return Map.of();}
 static String serialize(Map<String,Position> values){return "";}}
 """,
-    "ls/augment/com/ScreenAutomation.java": "package ls.augment.com;class ScreenAutomation {static void sync(Object owner){}}",
+    "ls/augment/com/ScreenAutomation.java": "package ls.augment.com;class ScreenAutomation {static void removeLegacyNotification(Object owner){}}",
 }
 
 EDITOR = r"""package ls.augment.com;
 import android.os.*;import android.widget.*;import java.util.*;
 class FeatureEditorController extends Host {
-static final String MODULE_FAN_CONTROL="fan_control",MODULE_SHOULDER="shoulder",MODULE_AUDIO_GAIN="audio_gain",MODULE_AUTOMATION="automation";
+static final String MODULE_LIQUID_CONTROL="liquid_control",MODULE_FAN_CONTROL="fan_control",MODULE_SHOULDER="shoulder",MODULE_AUDIO_GAIN="audio_gain",MODULE_AUTOMATION="automation";
 String section=MODULE_FAN_CONTROL;boolean embedded=true,loading,dirty,fanRefreshingAvailability;long changeGeneration,queuedGeneration=-1;int pendingSaves;
 final AppConfig config;final UiKit ui=new UiKit();final Button save=new Button();final LinearLayout page=new LinearLayout(this);
 final Map<String,Switch> switches=new LinkedHashMap<>();final Map<String,EditText> inputs=new LinkedHashMap<>();
@@ -147,6 +147,7 @@ static class Bar {void setProgress(int value){}}static class Slider {String key;
 static class PositionControl {String id;void load(StatusBarLayoutSpec.Position value){}}
 static class IconControl {String id;void load(StatusBarLayoutSpec.Position value){}void save(Map<String,StatusBarLayoutSpec.Position> value){}}
 boolean isFreeformModule(){return false;}boolean isRapidModule(){return false;}boolean isStatusModule(){return false;}boolean isInlineGroupModule(){return false;}
+void refreshLiquidAvailability(){throw new AssertionError("unexpected liquid control");}
 void refreshRapidCompatibilityAsync(){}void renderRuntimeStatus(){}void toast(String value){}String restartHint(){return "";}
 AppConfig.SaveResult saveConfiguration(Map<String,String> updates){return config.save(updates);}
 void load(){loadValues();}void restore(Bundle state){restoreDraft(state);}void saveNow(){save(true);}

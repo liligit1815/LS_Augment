@@ -35,14 +35,17 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Cached, fail-closed access to private configuration and official remote preferences. */
 final class FeatureSettings {
     private static final Uri PROVIDER = Uri.parse("content://ls.augment.com.config");
     private static final Uri CONFIG_URI = Uri.parse("content://ls.augment.com.config/config");
-    // Observers invalidate immediately; hot hooks share the five-second recovery poll.
-    private static final long CACHE_MS = 5000L;
+    private static final int READ_CONFIG = 1, READ_RUNTIME = 2, READ_MIRROR = 4, VERIFY_IDENTITY = 8;
+    private static final int READ_ALL = READ_CONFIG | READ_RUNTIME | READ_MIRROR;
+    private static final int INSTALL_OBSERVER = 16;
+    private static final long[] RETRY_MS = {250L, 500L, 1000L, 4000L, 15000L, 60000L};
     private static final long AUXILIARY_CACHE_MS = 1000L;
     // A hook can hold Power/AMS/WM locks. Readers never enter the publication lock or do IPC.
     private static final Object PUBLICATION_LOCK = new Object();
@@ -63,14 +66,18 @@ final class FeatureSettings {
     // One atomic publication distinguishes a verified saved configuration from
     // the startup placeholder without making readers take the publication lock.
     private static volatile ConfigSnapshot cachedVerifiedSnapshot;
-    private static volatile long cachedAt;
     private static volatile Context applicationContext;
     private static volatile boolean verifiedSnapshot;
     private static volatile boolean observersInstalled;
+    private static ContentObserver configObserver;
+    private static Context observedContext;
     // CONFIG_WORKER owns transport state. A failure retains the last verified
     // publication and schedules a bounded recovery instead of publishing defaults.
     private static String providerReadState = "not_read", remoteReadState = "not_read", runtimeReadState = "not_read";
     private static int consecutiveReadFailures;
+    private static ScheduledFuture<?> recovery;
+    private static int recoverySections;
+    private static long runtimeRevision = -1;
     private static String startupReadState = "";
     private static final Map<String,String> startupReadFailures = new HashMap<>();
     private static final Map<String,Long> startupReadFailureTimes = new HashMap<>();
@@ -79,6 +86,7 @@ final class FeatureSettings {
     private static volatile XposedInterface framework;
     private static volatile String diagnosticProcessName = "";
     private static SharedPreferences remotePreferences;
+    private static XposedInterface remoteOwner;
     // CONFIG_WORKER owns these bounded caches; never reuse one transport's authority for another.
     private static final ConfigSnapshot.Reader PROVIDER_READER = new ConfigSnapshot.Reader();
     private static final ConfigSnapshot.Reader REMOTE_READER = new ConfigSnapshot.Reader();
@@ -93,20 +101,24 @@ final class FeatureSettings {
     private static volatile boolean hiddenFilteringRequested;
     private static final long HIDDEN_VALID_MS = 10_000L;
     private static volatile HiddenSnapshot hiddenSnapshot = HiddenSnapshot.EMPTY;
+    private static final AtomicLong verifyIdentityAfter = new AtomicLong();
     private static final SettingsEntryBindings ENTRY_BINDINGS = new SettingsEntryBindings();
     private static final CopyOnWriteArrayList<Runnable> HIDDEN_LISTENERS = new CopyOnWriteArrayList<>();
     private static boolean runtimeAuthoritative;
     // Retained strongly for the lifetime of the hooked process.
     private static final SharedPreferences.OnSharedPreferenceChangeListener REMOTE_LISTENER =
-            (preferences, key) -> invalidateSnapshot();
-    private static final AtomicBoolean pollingStarted = new AtomicBoolean();
+            (preferences, key) -> {
+                if (key == null || RemoteConfig.SNAPSHOT.equals(key)
+                        || RemoteConfig.RUNTIME_REVISION.equals(key) || RemoteConfig.HIDDEN.equals(key))
+                    requestRead(READ_MIRROR);
+            };
+    private static final AtomicInteger requestedReads = new AtomicInteger();
     private static final AtomicBoolean refreshPending = new AtomicBoolean();
     // Only timer bookkeeping is locked; Provider calls never hold this lock.
     private static final Object WRITE_SCHEDULE_LOCK = new Object();
     private static ScheduledFuture<?> writeFuture;
     private static long writeScheduledAt, writeScheduleGeneration;
     private static final AtomicBoolean homeReadinessWritePending = new AtomicBoolean();
-    private static final AtomicLong invalidations = new AtomicLong();
     private static final CopyOnWriteArrayList<Runnable> LISTENERS = new CopyOnWriteArrayList<>();
     private static final ConcurrentHashMap<String,String> DIAGNOSTIC_VALUES = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String,Long> AUXILIARY_READ_AT = new ConcurrentHashMap<>();
@@ -394,7 +406,6 @@ final class FeatureSettings {
     /** Always returns immediately, including while either configuration service is blocked. */
     static ConfigSnapshot snapshot(Context context) {
         remember(context);
-        if (cachedAt == 0L || SystemClock.elapsedRealtime() - cachedAt >= CACHE_MS) requestRefresh();
         return cachedSnapshot;
     }
 
@@ -413,7 +424,6 @@ final class FeatureSettings {
     /** Only an already verified off state can skip owner reflection; startup still binds context. */
     static boolean verifiedDisabled(String key) {
         if (!verifiedSnapshot) return false;
-        if (SystemClock.elapsedRealtime()-cachedAt>=CACHE_MS) requestRefresh();
         return !ConfigSchema.truthy(cachedSnapshot.get(key));
     }
 
@@ -439,10 +449,9 @@ final class FeatureSettings {
 
     /** Start framework I/O at module initialization, outside every intercepted call. */
     static void attachFramework(XposedInterface value) {
+        if (value == null || framework == value) return;
         framework = value;
-        if (pollingStarted.compareAndSet(false, true))
-            CONFIG_WORKER.scheduleWithFixedDelay(FeatureSettings::requestRefresh, 0, 5, TimeUnit.SECONDS);
-        requestRefresh();
+        requestRead(READ_MIRROR);
     }
 
     /** Once at server-hook installation, never from an intercepted method or a configuration getter. */
@@ -482,8 +491,7 @@ final class FeatureSettings {
     static void requestHiddenEntryVerification(Context context) {
         hiddenFilteringRequested = true;
         remember(context);
-        invalidations.incrementAndGet();
-        requestRefresh();
+        requestRead(VERIFY_IDENTITY);
     }
 
     static void addHiddenTargetsListener(Runnable listener) {
@@ -504,11 +512,15 @@ final class FeatureSettings {
         boolean first = !hiddenFilteringRequested;
         hiddenFilteringRequested = true;
         snapshot(context);
-        if (first) requestRefresh();
         HiddenSnapshot current = hiddenSnapshot;
         long now = SystemClock.elapsedRealtime();
-        if (!verifiedSnapshot || !"1".equals(cachedSnapshot.get(HIDE_MASTER))
-                || now < current.checkedAt || now - current.checkedAt >= HIDDEN_VALID_MS)
+        if (!verifiedSnapshot || !"1".equals(cachedSnapshot.get(HIDE_MASTER))) return HiddenSnapshot.EMPTY;
+        // Only a live Settings query needs serial revalidation. No background timer or
+        // configuration IPC, and no stale authorization while the user service is blocked.
+        long next = verifyIdentityAfter.get();
+        if ((first || now >= next) && verifyIdentityAfter.compareAndSet(next, now + HIDDEN_VALID_MS / 2))
+            requestRead(VERIFY_IDENTITY);
+        if (now < current.checkedAt || now - current.checkedAt >= HIDDEN_VALID_MS)
             return HiddenSnapshot.EMPTY;
         return current;
     }
@@ -543,6 +555,7 @@ final class FeatureSettings {
             // Binder is blocked must not inherit that earlier observation.
             List<SettingsEntryBindings.Check> checks = ENTRY_BINDINGS.checks();
             long checkedAt = SystemClock.elapsedRealtime();
+            verifyIdentityAfter.set(checkedAt + HIDDEN_VALID_MS / 2);
             Map<Integer, Long> serials = new HashMap<>();
             SettingsTargetMatcher.SerialReader reader = userId -> {
                 if (!serials.containsKey(userId)) {
@@ -575,7 +588,6 @@ final class FeatureSettings {
 
     /** Invalidating schedules a replacement; it never removes the last verified snapshot. */
     static void invalidateSnapshot() {
-        invalidations.incrementAndGet();
         requestRefresh();
     }
 
@@ -584,7 +596,6 @@ final class FeatureSettings {
         boolean added = LISTENERS.addIfAbsent(listener);
         remember(context);
         if (added && verifiedSnapshot) dispatch(listener);
-        requestRefresh();
         return true;
     }
 
@@ -615,22 +626,23 @@ final class FeatureSettings {
         if (selected == null) selected = ConfigHostContext.select(null, currentApplication());
         applicationContext = selected;
         if (selected != null && selected != previous) {
-            // A framework-only refresh may already be running. Ensure that its
-            // context-less attempt is followed by a real provider read promptly.
-            invalidations.incrementAndGet();
+            // This may race a framework-only bootstrap. Queue a provider pass even
+            // when that worker is blocked and will finish without a host context.
+            requestRead(READ_ALL);
         }
-        Context application = applicationContext;
-        if (application != null && pollingStarted.compareAndSet(false, true)) {
-            // Content observers normally deliver changes immediately. This bounded-rate poll
-            // recovers early boot and provider restarts without forcing an observer to block.
-            CONFIG_WORKER.scheduleWithFixedDelay(FeatureSettings::requestRefresh, 0, 5, TimeUnit.SECONDS);
-        }
-        return application;
+        return selected;
     }
 
-    private static void requestRefresh() {
-        if ((applicationContext == null && framework == null) || !refreshPending.compareAndSet(false, true)) return;
-        CONFIG_WORKER.execute(FeatureSettings::refreshOnWorker);
+    private static void requestRefresh() { requestRead(READ_ALL); }
+
+    private static void requestRead(int sections) {
+        if (applicationContext == null && framework == null) return;
+        requestedReads.getAndUpdate(pending -> pending | sections);
+        enqueueReader();
+    }
+
+    private static void enqueueReader() {
+        if (refreshPending.compareAndSet(false, true)) CONFIG_WORKER.execute(FeatureSettings::refreshOnWorker);
     }
 
     private static long observationEpoch,lastLiftToken,lastGestureToken,lastLegacyObservation;
@@ -654,37 +666,40 @@ final class FeatureSettings {
         if(system&&gesture!=0&&gesture!=lastGestureToken){lastGestureToken=gesture;AtomicWorkbenchGestureHook.requestObservation();}
     }
     private static void refreshOnWorker() {
-        long generation = invalidations.get();
-        Context context = applicationContext;
-        boolean providerReady = false;
         try {
-            refreshRemotePreferences();
+            int sections;
+            while ((sections = requestedReads.getAndSet(0)) != 0) refreshSections(sections);
+        } finally {
+            refreshPending.set(false);
+            if (requestedReads.get() != 0) enqueueReader();
+        }
+    }
+
+    private static void refreshSections(int sections) {
+        Context context = applicationContext;
+        if (sections == VERIFY_IDENTITY) {
             refreshHiddenTargetsOnWorker(context);
-            if (context == null) return;
-            ConfigSnapshot authoritative = providerSnapshot(context);
-            publishSnapshot(authoritative, true);
-            providerReady = authoritative != null;
-            // An unrelated auxiliary read must not prevent an observer from
-            // following a valid configuration that was just published.
-            installObserversOnWorker(context);
-            try {
-                Bundle runtime = ConfigReadRetry.read(() -> context.getContentResolver().call(PROVIDER, "runtime_snapshot", HookTelemetry.systemReceiptSession(),
-                        "system_server".equals(diagnosticProcessName)?CompetitiveKeyHook.readiness():null));
-                if (runtime != null && runtime.getBoolean("ok", false)) {
-                    HookTelemetry.runtimeRequest(runtime);
-                    refreshRequestedEvidence(runtime);
-                    String hidden = runtime.getString(RemoteConfig.HIDDEN, "");
-                    hiddenCandidates = hidden != null && hidden.length() <= 131072 ? hidden : "";
-                    runtimeAuthoritative = true;
-                    runtimeReadState = "ready";
-                } else runtimeReadState = runtime == null ? "reply_missing" : "reply_not_accepted";
-            } catch (Throwable unavailable) {
-                // Auxiliary state is independent from the verified settings
-                // snapshot. Its outage cannot relabel a fresh configuration stale.
-                runtimeReadState = ConfigReadRetry.failure(unavailable);
-                startupReadFailure("CONFIG_RUNTIME_FAILED",runtimeReadState,unavailable);
+            return;
+        }
+        try {
+            if ((sections & READ_MIRROR) != 0) {
+                boolean runtimeChanged = refreshRemotePreferences();
+                if (runtimeChanged) sections |= READ_RUNTIME;
+                // The early boot mirror is useful even while the provider is blocked.
+                if ((sections & READ_CONFIG) != 0) refreshHiddenTargetsOnWorker(context);
             }
-            cachedAt = SystemClock.elapsedRealtime();
+            if (context == null) return;
+            if ((!observersInstalled || observedContext != context)
+                    && (sections & (READ_CONFIG | READ_RUNTIME | INSTALL_OBSERVER)) != 0) {
+                installObserversOnWorker(context);
+                // Close the registration race, including recovery after an early denial.
+                if (observersInstalled) sections |= READ_CONFIG | READ_RUNTIME;
+            }
+            if ((sections & READ_CONFIG) != 0) {
+                ConfigSnapshot authoritative = providerSnapshot(context);
+                publishSnapshot(authoritative, true);
+            }
+            if ((sections & READ_RUNTIME) != 0) readRuntime(context);
             if (verifiedSnapshot && handshakeSent.compareAndSet(false, true)) {
                 ConfigSnapshot value = cachedSnapshot;
                 diagnostic(context, "ls_augment_config_snapshot_handshake_v2",
@@ -693,49 +708,131 @@ final class FeatureSettings {
             if (bootWaited.get()) diagnostic(context, "ls_augment_boot_snapshot_state", bootstrapStatus
                     + ("ready".equals(bootstrapStatus) ? "" : "|constructor_options_may_require_restart"));
         } catch (Throwable unavailable) {
-            // Keep the last verified state when a service is temporarily unavailable.
-            providerReadState = ConfigReadRetry.failure(unavailable);
-            providerReady = false;
-            cachedAt = SystemClock.elapsedRealtime();
+            startupReadFailure("CONFIG_PROVIDER_FAILED", ConfigReadRetry.failure(unavailable), unavailable);
         } finally {
-            // Failed/context-less attempts are rate limited too. Explicit startup retries and
-            // observer invalidations still bypass this getter-side freshness check.
-            cachedAt = SystemClock.elapsedRealtime();
-            // Provider/root failure does not bypass a fresh serial check of retained candidates.
             refreshHiddenTargetsOnWorker(context);
-            ConfigSnapshot observed=cachedVerifiedSnapshot;
-            String readState="provider="+providerReadState+";mirror="+remoteReadState+";runtime="+runtimeReadState
-                    +";context="+(context!=null)+";verified="+(observed!=null)+";revision="+(observed==null?-1:observed.revision)
-                    +";checksum="+(observed==null?"":observed.checksum)+";bootstrap="+bootstrapStatus+";observer="+observersInstalled;
-            if(!readState.equals(startupReadState)){
-                startupReadState=readState;
-                try{ls.augment.com.StartupDiagnostics.record("CONFIG_READ_STATE",readState,null);}catch(Throwable ignored){}
-            }
-            if (context != null) {
-                ConfigSnapshot retained = cachedVerifiedSnapshot;
-                diagnostic(context, "ls_augment_config_read_state", "provider=" + providerReadState
-                        + "|mirror=" + remoteReadState + "|verified=" + (retained != null)
-                        + "|runtime=" + runtimeReadState
-                        + "|revision=" + (retained == null ? -1 : retained.revision)
-                        + "|retained=" + (!providerReady && retained != null));
-            }
-            // Framework-only bootstrap can fail before any host Context exists.
-            // It needs the same short recovery window as later Provider reads.
-            if (context != null || (framework != null && !"remote_capability_unavailable".equals(remoteReadState))) {
-                boolean readReady = context == null ? "ready".equals(remoteReadState)
-                        : providerReady && "ready".equals(runtimeReadState);
-                if (readReady) consecutiveReadFailures = 0;
-                else {
-                    // Normal polling continues every five seconds; a brief
-                    // outage also gets three prompt, coalesced recovery checks.
-                    int failures = ++consecutiveReadFailures;
-                    if (failures <= 3) CONFIG_WORKER.schedule(FeatureSettings::requestRefresh,
-                            250L << (failures - 1), TimeUnit.MILLISECONDS);
-                }
-            }
-            refreshPending.set(false);
-            if (invalidations.get() != generation) requestRefresh();
+            reportReadState(context);
+            scheduleRecovery(context);
         }
+    }
+
+    private static void readRuntime(Context context) {
+        try {
+            Bundle runtime = ConfigReadRetry.read(() -> context.getContentResolver().call(PROVIDER, "runtime_snapshot", HookTelemetry.systemReceiptSession(),
+                    "system_server".equals(diagnosticProcessName)?CompetitiveKeyHook.readiness():null));
+            if (runtime != null && runtime.getBoolean("ok", false)) {
+                HookTelemetry.runtimeRequest(runtime);
+                refreshRequestedEvidence(runtime);
+                String hidden = runtime.getString(RemoteConfig.HIDDEN, "");
+                hiddenCandidates = hidden != null && hidden.length() <= 131072 ? hidden : "";
+                runtimeAuthoritative = true;
+                runtimeRevision = runtime.getLong(RemoteConfig.RUNTIME_REVISION, -1L);
+                runtimeReadState = "ready";
+            } else runtimeReadState = runtime == null ? "reply_missing" : "reply_not_accepted";
+        } catch (Throwable unavailable) {
+            // Auxiliary state is independent from the verified settings
+            // snapshot. Its outage cannot relabel a fresh configuration stale.
+            runtimeReadState = ConfigReadRetry.failure(unavailable);
+            startupReadFailure("CONFIG_RUNTIME_FAILED",runtimeReadState,unavailable);
+        }
+    }
+
+    private static void reportReadState(Context context) {
+        boolean providerReady = "ready".equals(providerReadState);
+        ConfigSnapshot observed=cachedVerifiedSnapshot;
+        String readState="provider="+providerReadState+";mirror="+remoteReadState+";runtime="+runtimeReadState
+                +";context="+(context!=null)+";verified="+(observed!=null)+";revision="+(observed==null?-1:observed.revision)
+                +";checksum="+(observed==null?"":observed.checksum)+";bootstrap="+bootstrapStatus+";observer="+observersInstalled;
+        if(!readState.equals(startupReadState)){
+            startupReadState=readState;
+            try{ls.augment.com.StartupDiagnostics.record("CONFIG_READ_STATE",readState,null);}catch(Throwable ignored){}
+        }
+        if (context != null) {
+            ConfigSnapshot retained = cachedVerifiedSnapshot;
+            diagnostic(context, "ls_augment_config_read_state", "provider=" + providerReadState
+                    + "|mirror=" + remoteReadState + "|verified=" + (retained != null)
+                    + "|runtime=" + runtimeReadState
+                    + "|revision=" + (retained == null ? -1 : retained.revision)
+                    + "|retained=" + (!providerReady && retained != null));
+        }
+    }
+
+    // The private provider is credential protected. A long first lock must neither drain
+    // the retry budget nor leave a process without an observer when the user unlocks.
+    private static UnlockReceiver unlockReceiver;
+    private static final class UnlockReceiver extends android.content.BroadcastReceiver {
+        final Context owner;
+        final AtomicBoolean armed = new AtomicBoolean(true);
+        UnlockReceiver(Context owner) { this.owner = owner; }
+        @Override public void onReceive(Context context, android.content.Intent intent) {
+            if (android.content.Intent.ACTION_USER_UNLOCKED.equals(intent.getAction())) signal();
+        }
+        void signal() {
+            if (armed.compareAndSet(true, false)) requestRead(READ_CONFIG | READ_RUNTIME | INSTALL_OBSERVER);
+        }
+        void close() {
+            armed.set(false);
+            try { owner.unregisterReceiver(this); } catch (RuntimeException ignored) { }
+        }
+    }
+
+    // Only the reader worker registers or releases the temporary receiver. A ROM that
+    // denies registration retains normal bounded recovery and the remote boot copy.
+    private static boolean awaitUserUnlock(Context context, boolean needed) {
+        if (unlockReceiver != null && (!needed || context != unlockReceiver.owner || !unlockReceiver.armed.get())) {
+            unlockReceiver.close();
+            unlockReceiver = null;
+        }
+        if (!needed || context == null) return false;
+        try {
+            android.os.UserManager users = context.getSystemService(android.os.UserManager.class);
+            if (users == null || users.isUserUnlocked()) {
+                if (unlockReceiver != null) unlockReceiver.signal();
+                return false;
+            }
+            if (unlockReceiver == null) {
+                UnlockReceiver receiver = new UnlockReceiver(context);
+                context.registerReceiver(receiver, new android.content.IntentFilter(
+                        android.content.Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_NOT_EXPORTED);
+                unlockReceiver = receiver;
+                // Unlock can race registration. Deliver once, even if the broadcast is queued.
+                if (users.isUserUnlocked()) receiver.signal();
+            }
+            return true;
+        } catch (RuntimeException unavailable) {
+            if (unlockReceiver != null) {
+                unlockReceiver.close();
+                unlockReceiver = null;
+            }
+            startupReadFailure("CONFIG_UNLOCK_FAILED", "unlock_observation_unavailable", unavailable);
+            return false;
+        }
+    }
+
+    // CONFIG_WORKER owns the single retry. A healthy process leaves no timer behind.
+    // A runtime outage never asks every hooked process to reread its configuration.
+    private static void scheduleRecovery(Context context) {
+        int needed = 0;
+        if (context != null) {
+            if (!observersInstalled) needed |= INSTALL_OBSERVER;
+            if (!"ready".equals(providerReadState)) needed |= READ_CONFIG;
+            if (!"ready".equals(runtimeReadState)) needed |= READ_RUNTIME;
+        }
+        if (awaitUserUnlock(context, needed != 0)) needed = 0;
+        if (framework != null && !"remote_capability_unavailable".equals(remoteReadState)
+                && (remotePreferences == null || (context == null && !"ready".equals(remoteReadState))))
+            needed |= READ_MIRROR;
+        if (needed != recoverySections) {
+            if (recovery != null) recovery.cancel(false);
+            recovery = null;
+            consecutiveReadFailures = 0;
+            recoverySections = needed;
+        }
+        if (needed == 0 || recovery != null || consecutiveReadFailures >= RETRY_MS.length) return;
+        recovery = CONFIG_WORKER.schedule(() -> {
+            recovery = null;
+            requestRead(recoverySections);
+        }, RETRY_MS[consecutiveReadFailures++], TimeUnit.MILLISECONDS);
     }
 
     interface IslandLyricListener extends Runnable {}
@@ -838,13 +935,17 @@ final class FeatureSettings {
         }
     }
 
-    private static void refreshRemotePreferences() {
+    private static boolean refreshRemotePreferences() {
         try {
             XposedInterface source = framework;
-            if (source == null) { remoteReadState = "framework_unavailable"; return; }
+            if (source == null) { remoteReadState = "framework_unavailable"; return false; }
+            if (remoteOwner != source) {
+                disconnectMirror();
+                remoteOwner = source;
+            }
             if (remotePreferences == null) {
                 if ((source.getFrameworkProperties() & XposedInterface.PROP_CAP_REMOTE) == 0) {
-                    remoteReadState = "remote_capability_unavailable"; return;
+                    remoteReadState = "remote_capability_unavailable"; return false;
                 }
                 remotePreferences = source.getRemotePreferences(RemoteConfig.GROUP);
                 remotePreferences.registerOnSharedPreferenceChangeListener(REMOTE_LISTENER);
@@ -858,22 +959,29 @@ final class FeatureSettings {
             if (!runtimeAuthoritative)
                 hiddenCandidates = hidden instanceof String && ((String) hidden).length() <= 131072
                         ? (String) hidden : "";
+            Object revision = values.get(RemoteConfig.RUNTIME_REVISION);
+            return runtimeAuthoritative && revision instanceof Long && (Long) revision != runtimeRevision;
         } catch (RuntimeException unavailable) {
             remoteReadState = ConfigReadRetry.failure(unavailable);
             startupReadFailure("CONFIG_REMOTE_FAILED",remoteReadState,unavailable);
-            SharedPreferences failed = remotePreferences;
-            remotePreferences = null;
-            if (failed != null) try { failed.unregisterOnSharedPreferenceChangeListener(REMOTE_LISTENER); }
-            catch (RuntimeException cleanupUnavailable) { /* The dead connection cannot own a replacement listener. */ }
+            disconnectMirror();
+            return false;
         } finally {
             BOOTSTRAP_READY.countDown();
         }
     }
 
+    private static void disconnectMirror() {
+        SharedPreferences failed = remotePreferences;
+        remotePreferences = null;
+        if (failed != null) try { failed.unregisterOnSharedPreferenceChangeListener(REMOTE_LISTENER); }
+        catch (RuntimeException cleanupUnavailable) { /* A dead connection cannot own a replacement listener. */ }
+    }
+
     private static void startupReadFailure(String stage,String state,Throwable error){
         long now=SystemClock.elapsedRealtime();
         Long previous=startupReadFailureTimes.get(stage);
-        // A successful read must not re-arm an identical error on every poll.
+        // A successful read must not re-arm an identical error on every callback.
         if(!state.equals(startupReadFailures.get(stage))||previous==null||now-previous>=300_000L){
             startupReadFailures.put(stage,state);startupReadFailureTimes.put(stage,now);
             try{ls.augment.com.StartupDiagnostics.record(stage,state,error);}catch(Throwable ignored){}
@@ -881,13 +989,31 @@ final class FeatureSettings {
     }
 
     private static void installObserversOnWorker(Context context) {
-        if (observersInstalled) return;
+        if (observersInstalled && observedContext == context) return;
+        if (configObserver != null && observedContext != null) {
+            try { observedContext.getContentResolver().unregisterContentObserver(configObserver); }
+            catch (RuntimeException ignored) { }
+            observersInstalled = false;
+            configObserver = null;
+            observedContext = null;
+        }
         Looper looper = Looper.getMainLooper(); if (looper == null) return;
         ContentObserver observer = new ContentObserver(new Handler(looper)) {
             @Override public void onChange(boolean selfChange) { invalidateSnapshot(); }
+            @Override public void onChange(boolean selfChange, Uri uri) {
+                String part = uri == null ? null : uri.getLastPathSegment();
+                if ("config".equals(part)) requestRead(READ_CONFIG);
+                else if ("runtime".equals(part) || "telemetry".equals(part)) requestRead(READ_RUNTIME);
+                else if ("live".equals(part)) {
+                    if ("system_server".equals(diagnosticProcessName) || "com.android.systemui".equals(diagnosticProcessName))
+                        requestRead(READ_RUNTIME);
+                } else invalidateSnapshot();
+            }
         };
         try {
             context.getContentResolver().registerContentObserver(CONFIG_URI, true, observer);
+            configObserver = observer;
+            observedContext = context;
             observersInstalled = true;
         } catch (Throwable error) {
             try { context.getContentResolver().unregisterContentObserver(observer); }

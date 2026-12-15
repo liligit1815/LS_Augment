@@ -31,6 +31,12 @@ public final class AugmentApplication extends Application
         HidePrivateStorage.configure(getFilesDir(), android.os.Process.myUid()/100000 == 0);
         AppCrashDiagnostics.stage("app_framework_sync");
         FrameworkConfigSync.initialize(this);
+        android.os.Handler main = new android.os.Handler(getMainLooper());
+        Runnable observe = () -> RuntimeStateStore.requestEvidence(this, false);
+        LiveDiagnosticValues.setNotifier(() -> {
+            main.removeCallbacks(observe);
+            main.post(observe);
+        });
         AppCrashDiagnostics.stage("app_scope");
         ModuleScopeService.initialize();
         AppCrashDiagnostics.stage("app_visibility");
@@ -44,7 +50,10 @@ public final class AugmentApplication extends Application
     }
 
     @Override public void onActivityStarted(Activity activity) {
-        if (foregroundSession.started()) appUpdater().beginForegroundSession();
+        if (foregroundSession.started()) {
+            appUpdater().beginForegroundSession();
+            RuntimeStateStore.requestEvidence(this, false);
+        }
     }
 
     @Override public void onActivityStopped(Activity activity) {

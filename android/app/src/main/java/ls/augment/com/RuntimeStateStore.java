@@ -27,7 +27,7 @@ final class RuntimeStateStore {
             return new RootShell.Result(2, "应用状态无效", false);
         synchronized (LOCK) {
             DurablePreferences prefs = preferences(context);
-            if (hidden.equals(prefs.getString(RemoteConfig.HIDDEN, ""))
+            if (!prefs.needsConfirmation() && hidden.equals(prefs.getString(RemoteConfig.HIDDEN, ""))
                     && tile.equals(prefs.getString(RemoteConfig.TILE, "EMPTY")))
                 return new RootShell.Result(0, "应用状态已同步", false);
             long revision = Math.max(1L, prefs.getLong(RemoteConfig.RUNTIME_REVISION, 0L) + 1L);
@@ -35,9 +35,7 @@ final class RuntimeStateStore {
                     .putLong(RemoteConfig.RUNTIME_REVISION, revision).commit())
                 return new RootShell.Result(1, "无法保存应用状态", false);
         }
-        try { context.getContentResolver().notifyChange(Uri.parse("content://ls.augment.com.config/config/runtime"), null); }
-        catch (RuntimeException ignored) { }
-        FrameworkConfigSync.request();
+        changed(context);
         return new RootShell.Result(0, "应用状态已同步", false);
     }
 
@@ -65,7 +63,22 @@ final class RuntimeStateStore {
         synchronized (LOCK) {
             if (!preferences(context).edit().clear().commit()) return false;
         }
-        FrameworkConfigSync.request();
+        changed(context);
         return true;
+    }
+
+    static void requestEvidence(Context context, boolean export) {
+        notifyObservers(context, export ? "telemetry" : "live");
+    }
+
+    private static void notifyObservers(Context context, String part) {
+        try { context.getContentResolver().notifyChange(
+                Uri.parse("content://ls.augment.com.config/config/" + part), null, 0); }
+        catch (RuntimeException ignored) { }
+    }
+
+    private static void changed(Context context) {
+        notifyObservers(context, "runtime");
+        FrameworkConfigSync.request();
     }
 }

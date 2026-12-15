@@ -83,7 +83,9 @@ public class TestNativeLifecycle {
  static class ConfigSchema {static String STATUSBAR_BLUETOOTH_STYLE="style",SYSTEMUI_MASTER="master",STATUSBAR_POSITION_SIZE_ONLY="position";}
  static class StatusBarSurfaceSpec {static boolean valid(String surface){return surface.equals("main");}}
  static class StatusBarAssetsHook {static String surfaceFor(View parent){return "main";}}
- static class StatusBarIconLayoutHook {
+    static class StatusBarSlotFilter {static Integer visibleState(View icon){return ((Slot)icon).visibleState;}}
+    static class StatusBarIconLayoutHook {
+        static void slotFailure(View v,String reason){throw new AssertionError(reason);}
   static Object field(View view,String name){return name.equals("mShouldRestrictIcons")?view.mShouldRestrictIcons:0;}
   static int number(Object n,int fallback){return (Integer)n;}static int staticNumber(Class<?> type,String name,int fallback){return 3;}
   static String semanticId(View v){return ((Slot)v).name;}static float extent(View v){return ((Slot)v).width;}
@@ -207,7 +209,7 @@ replacements = {
     '// SYNC_CAPACITY': extract(grid, 'boolean syncNativeIconCapacity('),
     '// SUPPORTS_CAPACITY': extract(native, 'static boolean supportsCapacity('),
     '// EXCLUDED': extract(spacing, 'private static List<String> excluded('),
-    '// VISIBLE_SLOT': extract(spacing, 'static boolean eligibleForPlacement('),
+        '// VISIBLE_SLOT': extract(spacing, 'static boolean nativeHidden(')+'\n'+extract(spacing, 'static boolean eligibleForPlacement('),
     '// GEOMETRY': extract(grid, 'private static final class Geometry'),
     '// PREPARE': extract(grid, 'static void prepareNativeIcons('),
     '/* NATIVE */': extract(native, '"systemui.grid.native_apply."+container', True),

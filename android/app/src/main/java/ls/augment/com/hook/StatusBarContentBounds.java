@@ -54,10 +54,12 @@ final class StatusBarContentBounds {
         if (stacked != null) bounds.set(stacked);
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
+            boolean systemIcons=StatusBarIconLayoutHook.systemContainer(group);
             for (int i = 0; i < group.getChildCount(); i++) {
                 View child = group.getChildAt(i);
                 if (child.getVisibility() != View.VISIBLE || child.getAlpha() == 0
                         || child.getTransitionAlpha() == 0
+                        || (systemIcons && StatusBarIconLayoutHook.nativeHidden(child))
                         || RedMagicSystemUiHook.isCollapsedSignal(child)) continue;
                 RectF part = new RectF(of(child));
                 // Empty boundary space is part of the combination's layout box,

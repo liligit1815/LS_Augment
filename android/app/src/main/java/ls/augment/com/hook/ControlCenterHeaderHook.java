@@ -65,7 +65,7 @@ final class ControlCenterHeaderHook {
             state.spaceBlocked=blocked;
             boolean seconds=!blocked&&FeatureSettings.enabled(clock.getContext(),P+"clock_seconds");
             state.setSecondsTicker(clock,seconds);
-            try{set(clock,"mShowSeconds",seconds||Boolean.TRUE.equals(state.nativeSeconds));call(clock,"updateShowSeconds");call(clock,"updateClock");}
+            try{set(clock,"mShowSeconds",state.nativeSecondsRequested());call(clock,"updateShowSeconds");call(clock,"updateClock");}
             catch(ReflectiveOperationException ignored){ }
         }
     }
@@ -81,6 +81,8 @@ final class ControlCenterHeaderHook {
         Boolean nativeSeconds;
         boolean secondsTicker,spaceBlocked;
         final Runnable secondTick=this::tickSeconds;
+        WeakReference<TextView> tickOwner;
+        boolean nativeSuspended;
         ConfigSnapshot lastSnapshot;
         String signature="";
         SimpleDateFormat secondsFormat;
@@ -121,7 +123,7 @@ final class ControlCenterHeaderHook {
                 customClock=seconds||"1".equals(snapshot.get(P+"clock_period"));
                 if(clock!=null){
                     setSecondsTicker(clock,seconds&&!spaceBlocked);
-                    boolean desired=seconds&&!spaceBlocked||Boolean.TRUE.equals(nativeSeconds);
+                    boolean desired=nativeSecondsRequested();
                     if(!Boolean.valueOf(desired).equals(field(clock,"mShowSeconds"))){set(clock,"mShowSeconds",desired);call(clock,"updateShowSeconds");}
                     call(clock,"updateClock");
                     renderClock();
@@ -150,18 +152,48 @@ final class ControlCenterHeaderHook {
             finally{refreshing=false;}
         }
         Boolean lastCarrier;
+        boolean nativeSecondsRequested(){
+            return Boolean.TRUE.equals(nativeSeconds)||secondsTicker&&!nativeSuspended;
+        }
         void setSecondsTicker(TextView clock,boolean enabled){
-            clock.removeCallbacks(secondTick);secondsTicker=enabled;
-            if(enabled)clock.postDelayed(secondTick,1000L);
+            stopTicker();
+            secondsTicker=enabled;
+            nativeSuspended=enabled&&Boolean.FALSE.equals(nativeSeconds)&&clock.isAttachedToWindow()
+                    &&!VisibleUiRefresh.visible(clock);
+            if(enabled&&!nativeSuspended)resumeTicker(clock);
+        }
+        void stopTicker(){
+            TextView scheduled=tickOwner==null?null:tickOwner.get();
+            if(scheduled!=null)scheduled.removeCallbacks(secondTick);
+            tickOwner=null;
+        }
+        void pauseTicker(){
+            stopTicker();
+            // Only undo seconds that the module enabled. Keep the OEM's own preference.
+            TextView clock=clock();
+            if(secondsTicker&&!nativeSuspended&&clock!=null&&Boolean.FALSE.equals(nativeSeconds)
+                    &&Boolean.TRUE.equals(field(clock,"mShowSeconds")))try{
+                set(clock,"mShowSeconds",false);nativeSuspended=true;call(clock,"updateShowSeconds");
+            }catch(ReflectiveOperationException ignored){}
+        }
+        void resumeTicker(TextView clock){
+            if(!attached||!secondsTicker||clock==null||tickOwner!=null&&tickOwner.get()==clock)return;
+            if(tickOwner!=null)stopTicker();
+            if(!VisibleUiRefresh.visible(clock))return;
+            if(nativeSuspended)try{
+                set(clock,"mShowSeconds",true);nativeSuspended=false;call(clock,"updateShowSeconds");
+            }catch(ReflectiveOperationException ignored){}
+            if(clock.postDelayed(secondTick,1000L-Math.floorMod(System.currentTimeMillis(),1000L)))
+                tickOwner=new WeakReference<>(clock);
         }
         void tickSeconds(){
             TextView clock=clock();
-            if(!attached||!secondsTicker||clock==null||!clock.isAttachedToWindow())return;
-            if(clock.isShown()){
-                try{call(clock,"updateClock");}catch(ReflectiveOperationException ignored){}
-                renderClock();fitClock();
-            }
-            clock.postDelayed(secondTick,1000L-Math.floorMod(System.currentTimeMillis(),1000L));
+            tickOwner=null;
+            if(!attached||!secondsTicker)return;
+            if(!VisibleUiRefresh.visible(clock)){pauseTicker();return;}
+            try{call(clock,"updateClock");}catch(ReflectiveOperationException ignored){}
+            renderClock();fitClock();
+            resumeTicker(clock);
         }
         boolean renderClock(){
             if(!customClock)return false;
@@ -240,9 +272,13 @@ final class ControlCenterHeaderHook {
             View view=reference.get();
             // A hidden QS header still shares the shade's ViewTreeObserver. Its
             // skipped layout must never cancel the visible lockscreen's draw.
-            if(!attached||view==null||!view.isShown()||view.getWindowVisibility()!=View.VISIBLE)return true;
+            if(!attached||view==null||!view.isShown()||view.getWindowVisibility()!=View.VISIBLE||view.getAlpha()<=0f){
+                if(tickOwner!=null)pauseTicker();
+                return true;
+            }
             boolean nativePending=view.isLayoutRequested();long generation=clockLayoutGeneration;
             refresh();renderClock();carrierVisibility();fitClock();
+            if(secondsTicker)resumeTicker(clock());
             // Only our new clock text can defer one draw. Native panel motion
             // and another listener's layout request must keep their own frame.
             boolean defer=!nativePending&&generation!=clockLayoutGeneration
@@ -257,8 +293,8 @@ final class ControlCenterHeaderHook {
         }
         void detach(){
             attached=false;FeatureSettings.removeSnapshotListener(listener);
+            stopTicker();nativeSuspended=false;
             TextView clock=clock();if(clock!=null){
-                clock.removeCallbacks(secondTick);
                 try{if(nativeSeconds!=null)set(clock,"mShowSeconds",nativeSeconds);call(clock,"updateShowSeconds");call(clock,"updateClock");}
                 catch(ReflectiveOperationException ignored){ }
             }secondsTicker=false;spaceBlocked=false;

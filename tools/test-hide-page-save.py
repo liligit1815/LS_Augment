@@ -40,14 +40,16 @@ class AppConfig {
  final List<Map<String,String>> requests=new ArrayList<>();final Map<String,String> stored=new LinkedHashMap<>();
  SaveResult save(Map<String,String> values){
   TestHidePageSave.locked();requests.add(new LinkedHashMap<>(values));
-  boolean success=results.isEmpty()||results.removeFirst();if(success)stored.putAll(values);
+  boolean success=results.isEmpty()||results.removeFirst();if(success){stored.putAll(values);ScreenAutomation.signals++;}
   return new SaveResult(success,success?"settings saved":"fixture settings failed");
  }
  static class SaveResult {final boolean success;final String message;
   SaveResult(boolean success,String message){this.success=success;this.message=message;}}
 }
 class ScreenAutomation {
- static int syncs;static void sync(Object context){TestHidePageSave.locked();syncs++;}
+ static int signals,cleanups;
+ static void removeLegacyNotification(Object context){TestHidePageSave.locked();cleanups++;}
+ static void sync(Object context){throw new AssertionError("AppConfig already notified once");}
 }
 class RootHideManager {
  static final ReentrantLock ACTION_LOCK=new ReentrantLock();
@@ -90,7 +92,7 @@ public class TestHidePageSave {
   LATER=new RootHideManager.Target(999,300,"org.example.later");
  static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
  static void locked(){check(RootHideManager.ACTION_LOCK.isHeldByCurrentThread(),"Persistence escaped the action lock");}
- static void test(String name,Runnable test){ScreenAutomation.syncs=0;Toast.messages.clear();test.run();passed++;System.out.println("PASS "+name);}
+ static void test(String name,Runnable test){ScreenAutomation.signals=ScreenAutomation.cleanups=0;Toast.messages.clear();test.run();passed++;System.out.println("PASS "+name);}
  static HideAppsActivity changed(){
   HideAppsActivity activity=new HideAppsActivity();activity.savedTargets.add(OLD);activity.manager.stored.add(OLD);
   activity.selected.addAll(Arrays.asList(OLD,NEW));return activity;
@@ -103,7 +105,7 @@ public class TestHidePageSave {
   check(activity.dirty&&activity.saveFailed&&!activity.saving,"Failed settings did not remain pending");
   check(activity.leaves==0&&activity.failurePrompts==1&&activity.failedLeave!=null,"Failed save allowed navigation or lost failure handling");
   check(activity.main.tasks.isEmpty()&&activity.executor.tasks.isEmpty(),"Failure triggered an automatic retry loop");
-  check(ScreenAutomation.syncs==0,"Incomplete settings were published to automation");
+  check(ScreenAutomation.signals==0&&ScreenAutomation.cleanups==0,"Incomplete settings were published to automation");
   check(!RootHideManager.ACTION_LOCK.isLocked(),"Save completion leaked the action lock");
  }
  public static void main(String[] args){
@@ -122,7 +124,7 @@ public class TestHidePageSave {
    committed(a,Set.of(OLD,NEW),11);
    check(a.manager.requests.size()==1&&a.manager.expectedRevisions.equals(List.of(10L)),"Retry resubmitted an already committed list with a stale revision");
    check(a.config.requests.size()==2&&!a.dirty&&!a.saveFailed&&!a.saving,"Settings-only retry did not settle");
-   check(a.leaves==1&&a.leaveAction==null&&ScreenAutomation.syncs==1,"Successful retry did not publish settings and complete navigation exactly once");
+   check(a.leaves==1&&a.leaveAction==null&&ScreenAutomation.signals==1&&ScreenAutomation.cleanups==1,"Successful retry did not publish settings and complete navigation exactly once");
   });
   test("list failure preserves the previously saved baseline and revision",()->{
    var a=changed();a.manager.failTargets=true;a.requestLeave();a.completeOneSave();

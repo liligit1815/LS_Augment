@@ -1145,7 +1145,8 @@ final class FeatureEditorController extends NativeEditorController {
     private void refreshLiquidAvailability(){
         String capability=liquidStatus();
         boolean maximum="maximum".equals(capability);
-        boolean available=maximum||"standard_unknown_driver".equals(capability)||"standard_proof_unavailable".equals(capability);
+        boolean available=maximum||"standard_unknown_driver".equals(capability)
+                ||"standard_retrying".equals(capability)||"standard_proof_unavailable".equals(capability);
         Switch control=switches.get(ConfigSchema.LIQUID_FIXED_ENABLED);
         Choice level=choices.get(ConfigSchema.LIQUID_FIXED_LEVEL);
         boolean suspended=!maximum&&"4".equals(level.selected);
@@ -1169,7 +1170,14 @@ final class FeatureEditorController extends NativeEditorController {
             case "","waiting" -> "尚未收到液冷控制器的检测结果。请确认风扇作用域已启用，更新后需重启该作用域。";
             default -> "液冷校验失败，已停止固定。请在模块页导出日志排查。";
         };
-        else if(!maximum)reason=suspended?"已保存的极限档暂不可用，当前跟随原厂。":"未核验此驱动的流速上限，仅开放原厂档位。";
+        else if(!maximum){
+            String limit=suspended?"已保存的极限档暂不可用，当前跟随原厂。":"仅开放原厂档位。";
+            reason=switch(capability){
+                case "standard_retrying" -> "暂时无法核验液冷驱动，将自动重试。"+limit;
+                case "standard_proof_unavailable" -> "无法读取液冷驱动信息，请检查 Root 授权并重启风扇作用域。"+limit;
+                default -> "当前液冷驱动尚未适配极限档。"+limit;
+            };
+        }
         liquidNotice.setText(reason);
         liquidNotice.setVisibility(reason.isEmpty()?View.GONE:View.VISIBLE);
         for(UiKit.Fold fold:folds)fold.sync(false);
@@ -2012,7 +2020,7 @@ final class FeatureEditorController extends NativeEditorController {
         executor.execute(() -> {
             AppConfig.SaveResult result = saveConfiguration(updates);
             if (MODULE_AUTOMATION.equals(section) && result.success) {
-                ScreenAutomation.sync(this);
+                ScreenAutomation.removeLegacyNotification(this);
             }
             main.post(() -> {
                 pendingSaves--;

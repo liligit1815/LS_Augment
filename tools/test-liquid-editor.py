@@ -81,6 +81,9 @@ class TestLiquidEditor {
   check(!control.enabled&&!fold.expanded&&!selector.enabled);
   config.receipt="100/10/no_pump";refreshLiquidAvailability();check(!control.enabled&&liquidNotice.value.contains("未检测"));
   config.receipt="100/10/standard_unknown_driver";refreshLiquidAvailability();check(control.enabled&&selector.getCount()==3);
+  check(liquidNotice.value.contains("尚未适配")&&!liquidNotice.value.contains("重试"));
+  config.receipt="100/10/standard_retrying";refreshLiquidAvailability();
+  check(liquidNotice.value.contains("自动重试")&&selector.getCount()==3&&saves==0);
   control.toggle();check(control.checked&&fold.expanded&&selector.enabled);
   selector.choose(0);check(level.selected.equals("1")&&saves==2);
   config.receipt="100/10/maximum";refreshLiquidAvailability();check(selector.getCount()==4&&selector.index==0&&saves==2);
@@ -88,7 +91,13 @@ class TestLiquidEditor {
   fold.show(false);refreshLiquidAvailability();check(!fold.expanded&&control.checked);
   control.toggle();check(!fold.expanded&&!control.checked&&!selector.enabled&&level.selected.equals("4"));
   control.toggle();check(fold.expanded&&selector.index==3);
+  int dirty=saves;
+  config.receipt="100/10/standard_retrying";refreshLiquidAvailability();
+  check(level.selected.equals("4")&&liquidNotice.value.contains("暂不可用")&&saves==dirty);
+  config.receipt="100/10/maximum";refreshLiquidAvailability();
+  check(selector.getCount()==4&&selector.index==3&&liquidNotice.value.isEmpty()&&saves==dirty);
   config.receipt="100/10/standard_proof_unavailable";refreshLiquidAvailability();check(liquidNotice.value.contains("暂不可用"));
+  check(liquidNotice.value.contains("Root")&&liquidNotice.value.contains("重启风扇"));
   control.toggle();check(!control.enabled&&liquidFallback.visibility==View.VISIBLE);
   liquidFallback.click.accept(liquidFallback);check(level.selected.equals("3")&&selector.getCount()==3&&control.enabled);
   config.receipt="100/9/maximum";refreshLiquidAvailability();check(!control.enabled&&!fold.expanded);

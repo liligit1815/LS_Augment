@@ -12,6 +12,7 @@ assert 'Settings.Global.' not in source, 'Global settings configuration transpor
 assert 'BootConfigMirror' not in source
 assert '/data/system' not in source
 assert 'getRemotePreferences(RemoteConfig.GROUP)' in source
+assert 'scheduleWithFixedDelay' not in source and 'scheduleAtFixedRate' not in source
 assert 'publishSnapshot(authoritative, true)' in source
 constants = sorted(set(re.findall(r'ConfigSchema\.([A-Z][A-Z0-9_]+)', source)))
 
@@ -20,18 +21,27 @@ SOURCES = {
     'ls/augment/com/StatusBarEditPolicy.java': '''package ls.augment.com;public final class StatusBarEditPolicy{public static StatusBarEditPolicy resolve(java.util.function.Function<String,String> values){return new StatusBarEditPolicy();}public String effective(String key,String value){return value;}}''',
     'ls/augment/com/StatusBarWorkspaceSpec.java': '''package ls.augment.com;public final class StatusBarWorkspaceSpec{public static final String ROWS="rows";public static String effectiveValue(String key,String value,String rows){return value;}}''',
     'ls/augment/com/StartupDiagnostics.java': '''package ls.augment.com;public final class StartupDiagnostics{public static final java.util.List<String> events=new java.util.concurrent.CopyOnWriteArrayList<>();public static void record(String s,String d,Throwable e){events.add(s+":"+d+(e==null?"":":"+e.getClass().getName()));}}''',
-    'android/net/Uri.java': '''package android.net; public final class Uri { public final String value; private Uri(String v){value=v;} public static Uri parse(String v){return new Uri(v);} }''',
+    'android/net/Uri.java': '''package android.net; public final class Uri { public final String value; private Uri(String v){value=v;} public String getLastPathSegment(){return value.substring(value.lastIndexOf('/')+1);} public static Uri parse(String v){return new Uri(v);} }''',
     'android/os/SystemClock.java': '''package android.os; public final class SystemClock { public static volatile long offset; public static long elapsedRealtime(){return System.nanoTime()/1000000+offset;} }''',
     'android/os/UserHandle.java': '''package android.os;public final class UserHandle {public final int id;private UserHandle(int id){this.id=id;}public static UserHandle getUserHandleForUid(int uid){return new UserHandle(uid/100000);}public boolean equals(Object o){return o instanceof UserHandle&&((UserHandle)o).id==id;}public int hashCode(){return id;}}''',
-    'android/os/UserManager.java': '''package android.os;import java.util.concurrent.*;import java.util.concurrent.atomic.*;public final class UserManager {public static final ConcurrentHashMap<Integer,Long> serials=new ConcurrentHashMap<>();public static final AtomicInteger calls=new AtomicInteger(),wrongThread=new AtomicInteger();public static volatile boolean unavailable;public static volatile CountDownLatch gate=new CountDownLatch(0),entered=new CountDownLatch(1);private void io(){calls.incrementAndGet();if(!Thread.currentThread().getName().equals("LSA-ConfigReader"))wrongThread.incrementAndGet();entered.countDown();try{if(!gate.await(5,TimeUnit.SECONDS))throw new AssertionError("identity double timeout");}catch(InterruptedException e){throw new AssertionError(e);}if(unavailable)throw new IllegalStateException("identity unavailable");}public long getSerialNumberForUser(UserHandle user){io();return serials.getOrDefault(user.id,-1L);}public UserHandle getUserForSerialNumber(long serial){io();for(java.util.Map.Entry<Integer,Long> e:serials.entrySet())if(e.getValue()==serial)return UserHandle.getUserHandleForUid(Math.multiplyExact(e.getKey(),100000));return null;}}''',
+    'android/os/UserManager.java': '''package android.os;import java.util.concurrent.*;import java.util.concurrent.atomic.*;public final class UserManager {public static volatile boolean unlocked=true;public boolean isUserUnlocked(){return unlocked;}public static final ConcurrentHashMap<Integer,Long> serials=new ConcurrentHashMap<>();public static final AtomicInteger calls=new AtomicInteger(),wrongThread=new AtomicInteger();public static volatile boolean unavailable;public static volatile CountDownLatch gate=new CountDownLatch(0),entered=new CountDownLatch(1);private void io(){calls.incrementAndGet();if(!Thread.currentThread().getName().equals("LSA-ConfigReader"))wrongThread.incrementAndGet();entered.countDown();try{if(!gate.await(5,TimeUnit.SECONDS))throw new AssertionError("identity double timeout");}catch(InterruptedException e){throw new AssertionError(e);}if(unavailable)throw new IllegalStateException("identity unavailable");}public long getSerialNumberForUser(UserHandle user){io();return serials.getOrDefault(user.id,-1L);}public UserHandle getUserForSerialNumber(long serial){io();for(java.util.Map.Entry<Integer,Long> e:serials.entrySet())if(e.getValue()==serial)return UserHandle.getUserHandleForUid(Math.multiplyExact(e.getKey(),100000));return null;}}''',
     'android/os/Process.java': '''package android.os; public final class Process {public static final int SYSTEM_UID=1000;public static int uid=20000;public static int myUid(){return uid;}public static int myPid(){return 12345;}}''',
     'android/app/ActivityThread.java': '''package android.app;public final class ActivityThread {private static final ActivityThread THREAD=new ActivityThread();public static Application application;public static int systemContextReads;public static Application currentApplication(){return application;}public static ActivityThread currentActivityThread(){return THREAD;}public android.content.Context getSystemContext(){systemContextReads++;return new android.content.Context();}}''',
     'android/os/Looper.java': '''package android.os; public final class Looper { private static final Looper MAIN=new Looper(); public static Looper getMainLooper(){return MAIN;} }''',
     'android/os/Handler.java': '''package android.os; import java.util.concurrent.*; public final class Handler { private static final ScheduledExecutorService MAIN=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"TestMain");t.setDaemon(true);return t;}); public Handler(Looper l){} public boolean post(Runnable r){MAIN.execute(r);return true;}public boolean postDelayed(Runnable r,long delay){MAIN.schedule(r,delay,TimeUnit.MILLISECONDS);return true;} }''',
     'android/os/Bundle.java': '''package android.os; import java.util.*; public final class Bundle { private final Map<String,Object> m=new HashMap<>(); public void putString(String k,String v){m.put(k,v);} public void putInt(String k,int v){m.put(k,v);} public void putLong(String k,long v){m.put(k,v);} public void putBoolean(String k,boolean v){m.put(k,v);} public String getString(String k){return getString(k,null);} public String getString(String k,String f){Object v=m.get(k);return v instanceof String?(String)v:f;} public int getInt(String k,int f){Object v=m.get(k);return v instanceof Integer?(Integer)v:f;} public long getLong(String k,long f){Object v=m.get(k);return v instanceof Long?(Long)v:f;} public boolean getBoolean(String k,boolean f){Object v=m.get(k);return v instanceof Boolean?(Boolean)v:f;} }''',
-    'android/database/ContentObserver.java': '''package android.database; import android.os.Handler; public class ContentObserver { public ContentObserver(Handler h){} public void onChange(boolean self){} }''',
+    'android/database/ContentObserver.java': '''package android.database; import android.os.Handler; public class ContentObserver { public ContentObserver(Handler h){} public void onChange(boolean self){} public void onChange(boolean self,android.net.Uri u){onChange(self);} }''',
     'android/content/ContentResolver.java': '''package android.content; import android.net.Uri;import android.os.Bundle;import android.database.ContentObserver;public abstract class ContentResolver { public abstract Bundle call(Uri u,String method,String key,Bundle extras);public abstract String getGlobal(String key);public abstract boolean putGlobal(String key,String value);public abstract void registerContentObserver(Uri u,boolean descendants,ContentObserver o);public void unregisterContentObserver(ContentObserver o){} }''',
-    'android/content/Context.java': '''package android.content;public class Context {private ContentResolver resolver;private String packageName="test.other";public Context(){}public Context(ContentResolver r){resolver=r;}public Context(ContentResolver r,String pkg){resolver=r;packageName=pkg;}public Context getApplicationContext(){return this;}public ContentResolver getContentResolver(){return resolver;}public String getPackageName(){return packageName;}public <T>T getSystemService(Class<T> type){return type.cast(new android.os.UserManager());} }''',
+    'android/content/Intent.java': '''package android.content;public class Intent {
+        public static final String ACTION_USER_UNLOCKED="android.intent.action.USER_UNLOCKED";
+        final String action;public Intent(String action){this.action=action;}public String getAction(){return action;}}''',
+    'android/content/IntentFilter.java': 'package android.content;public class IntentFilter {public final String action;public IntentFilter(String a){action=a;}}',
+    'android/content/BroadcastReceiver.java': 'package android.content;public abstract class BroadcastReceiver {public abstract void onReceive(Context c,Intent i);}',
+    'android/content/Context.java': '''package android.content;public class Context {
+        public static final int RECEIVER_NOT_EXPORTED=4;
+        public Intent registerReceiver(BroadcastReceiver r,IntentFilter f,int flags){throw new AssertionError("unexpected register");}
+        public void unregisterReceiver(BroadcastReceiver r){throw new AssertionError("unexpected unregister");}
+        private ContentResolver resolver;private String packageName="test.other";public Context(){}public Context(ContentResolver r){resolver=r;}public Context(ContentResolver r,String pkg){resolver=r;packageName=pkg;}public Context getApplicationContext(){return this;}public ContentResolver getContentResolver(){return resolver;}public String getPackageName(){return packageName;}public <T>T getSystemService(Class<T> type){return type.cast(new android.os.UserManager());} }''',
     'android/app/Application.java': '''package android.app; public class Application extends android.content.Context {public static String getProcessName(){return "test.fixture";}}''',
     'android/util/Log.java': '''package android.util;public final class Log {public static String getStackTraceString(Throwable error){return error.toString();}}''',
     'org/json/JSONObject.java': '''package org.json;public final class JSONObject {private final java.util.Map<?,?> values;public JSONObject(java.util.Map<?,?> values){this.values=values;}public String toString(){return values.toString();}}''',
@@ -82,6 +92,8 @@ public final class TestFeatureSettingsAsync {
     static final List<String> observed=Collections.synchronizedList(new ArrayList<>());
     static final AtomicInteger wrongThread=new AtomicInteger();
     static final AtomicInteger providerSnapshotCalls=new AtomicInteger(), snapshotOutages=new AtomicInteger(), observerRegistrations=new AtomicInteger();
+    static final AtomicInteger runtimeCalls=new AtomicInteger(), mirrorReads=new AtomicInteger();
+    static volatile ContentObserver observer;
     static void io(){String n=Thread.currentThread().getName();if(!n.equals("LSA-ConfigReader")&&!n.equals("LSA-ConfigWriter"))wrongThread.incrementAndGet();}
     static void await(CountDownLatch gate){try{if(!gate.await(5,TimeUnit.SECONDS))throw new AssertionError("blocked test double timed out");}catch(InterruptedException e){throw new AssertionError(e);}}
     static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
@@ -89,7 +101,7 @@ public final class TestFeatureSettingsAsync {
     static void until(Condition condition){long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(!condition.get()){if(System.nanoTime()>end)throw new AssertionError("condition timed out; observed="+observed);try{Thread.sleep(5);}catch(InterruptedException e){throw new AssertionError(e);}}}
     static final class Remote implements SharedPreferences {
         int registrations, removals;volatile boolean failing;OnSharedPreferenceChangeListener listener;
-        public Map<String,?> getAll(){io();REMOTE_ENTERED.countDown();await(REMOTE_GATE);if(failing)throw new IllegalStateException("dead remote");return Map.of(RemoteConfig.SNAPSHOT,remoteValue,RemoteConfig.HIDDEN,remoteHidden);}
+        public Map<String,?> getAll(){io();mirrorReads.incrementAndGet();REMOTE_ENTERED.countDown();await(REMOTE_GATE);if(failing)throw new IllegalStateException("dead remote");return Map.of(RemoteConfig.SNAPSHOT,remoteValue,RemoteConfig.HIDDEN,remoteHidden);}
         public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){io();registrations++;listener=l;}
         public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){io();if(listener==l){removals++;listener=null;}}
         void changed(){listener.onSharedPreferenceChanged(this,RemoteConfig.SNAPSHOT);}
@@ -101,8 +113,8 @@ public final class TestFeatureSettingsAsync {
     }
     static final class Resolver extends ContentResolver {
         public Bundle call(Uri uri,String method,String key,Bundle extras){io();
-            if(method.equals("snapshot")){providerSnapshotCalls.incrementAndGet();if(snapshotOutages.getAndUpdate(n->Math.max(0,n-1))>0)throw new IllegalArgumentException("Unknown authority ls.augment.com.config");providerEntered.countDown();await(providerGate);ConfigSnapshot s=ConfigSnapshot.parse(providerValue);Bundle out=new Bundle();out.putBoolean("ok",true);out.putString("snapshot",providerValue);out.putInt("schemaVersion",1);out.putLong("revision",s.revision);out.putLong("updatedAt",s.updatedAt);out.putString("scope","device");out.putString("checksum",badMetadata?"invalid":s.checksum);return out;}
-            if(method.equals("runtime_snapshot")){if(runtimeThrows)throw new IllegalArgumentException("Unknown authority ls.augment.com.config");Bundle out=new Bundle();out.putBoolean("ok",!runtimeUnavailable);out.putString(RemoteConfig.HIDDEN,providerHidden);return out;}
+            if(method.equals("snapshot")){providerSnapshotCalls.incrementAndGet();if(snapshotOutages.getAndUpdate(n->Math.max(0,n-1))>0)throw new IllegalArgumentException("Unknown authority ls.augment.com.config");String reply=providerValue;providerEntered.countDown();await(providerGate);ConfigSnapshot s=ConfigSnapshot.parse(reply);Bundle out=new Bundle();out.putBoolean("ok",true);out.putString("snapshot",reply);out.putInt("schemaVersion",1);out.putLong("revision",s.revision);out.putLong("updatedAt",s.updatedAt);out.putString("scope","device");out.putString("checksum",badMetadata?"invalid":s.checksum);return out;}
+            if(method.equals("runtime_snapshot")){runtimeCalls.incrementAndGet();if(runtimeThrows)throw new IllegalArgumentException("Unknown authority ls.augment.com.config");Bundle out=new Bundle();out.putBoolean("ok",!runtimeUnavailable);out.putString(RemoteConfig.HIDDEN,providerHidden);return out;}
             if(method.equals("diagnostic")){
                 await(WRITE_GATE);diagnosticCalls.computeIfAbsent(key,k->new AtomicInteger()).incrementAndGet();
                 String value=extras.getString("value");
@@ -127,7 +139,7 @@ public final class TestFeatureSettingsAsync {
         }
         public String getGlobal(String key){throw new AssertionError("Global configuration read returned");}
         public boolean putGlobal(String k,String v){throw new AssertionError("Global configuration write returned");}
-        public void registerContentObserver(Uri u,boolean d,ContentObserver o){io();observerRegistrations.incrementAndGet();}
+        public void registerContentObserver(Uri u,boolean d,ContentObserver o){io();observer=o;observerRegistrations.incrementAndGet();}
     }
     static void readerIdle()throws Exception {
         Field field=FeatureSettings.class.getDeclaredField("refreshPending");field.setAccessible(true);
@@ -438,12 +450,15 @@ public final class TestFeatureSettingsAsync {
         check(providerSnapshotCalls.get()==before,"fresh saved-off callbacks performed Provider IPC");
         check(GuardOwner.ownerReads.get()==0&&GuardChain.receiverReads.get()==0,"saved-off guard looked up owner before return");
         check(businessCalls.get()==0,"saved-off guard executed feature body");
-        // Expiration still schedules refresh. The existing verified off state
-        // keeps callbacks immediate while the new Provider call is blocked.
+        // Age never invalidates a verified state. A real edit can still arrive
+        // while the first refresh is blocked; both callbacks must be non-blocking.
         providerGate=new CountDownLatch(1);providerEntered=new CountDownLatch(1);
-        android.os.SystemClock.offset+=1001;guardedReads(hook,owner);await(providerEntered);
-        check(GuardOwner.ownerReads.get()==0&&GuardChain.receiverReads.get()==0,"expired verified-off guard performed owner lookup");
-        check(providerSnapshotCalls.get()>before,"expired verified-off state stopped refreshing");
+        android.os.SystemClock.offset+=28_800_000;guardedReads(hook,owner);readerIdle();
+        check(providerSnapshotCalls.get()==before,"verified-off hot hook restarted polling");
+        observer.onChange(false,Uri.parse("content://ls.augment.com.config/config"));await(providerEntered);
+        guardedReads(hook,owner);
+        check(GuardOwner.ownerReads.get()==0&&GuardChain.receiverReads.get()==0,"blocked verified-off guard performed owner lookup");
+        check(providerSnapshotCalls.get()==before+1,"real change did not schedule exactly one read");
         providerValue="4:1";FeatureSettings.invalidateSnapshot();providerGate.countDown();readerIdle();
         check(!FeatureSettings.verifiedDisabled("flag"),"configuration enable retained off shortcut");
         GuardChain enabled=new GuardChain(owner);check(hook.intercept(enabled)==CHANGED,"enabled guard failed to execute body");
@@ -473,6 +488,141 @@ public final class TestFeatureSettingsAsync {
         System.out.println("PASS observed OEM entry: disabled native return, enabled behavior, registration/execution distinction and configuration witness");
     }
     public static void main(String[] args)throws Throwable {
+        if(args.length>0&&args[0].startsWith("unlock_")){
+            boolean racing=args[0].equals("unlock_race"),denied=args[0].equals("unlock_denied");
+            REMOTE_GATE.countDown();providerGate.countDown();WRITE_GATE.countDown();
+            android.os.UserManager.unlocked=false;
+            providerValue="45:1";snapshotOutages.set(10000);runtimeThrows=true;
+            AtomicInteger registrations=new AtomicInteger(),removals=new AtomicInteger();
+            AtomicReference<BroadcastReceiver> saved=new AtomicReference<>();
+            Runnable unlock=()->{snapshotOutages.set(0);runtimeThrows=false;android.os.UserManager.unlocked=true;};
+            Context context=new Context(new Resolver(){
+                @Override public void registerContentObserver(Uri u,boolean d,ContentObserver o){
+                    if(!android.os.UserManager.unlocked)throw new SecurityException("device locked");
+                    super.registerContentObserver(u,d,o);
+                }
+            }){
+                @Override public Intent registerReceiver(BroadcastReceiver r,IntentFilter f,int flags){
+                    io();registrations.incrementAndGet();
+                    check(flags==RECEIVER_NOT_EXPORTED&&Intent.ACTION_USER_UNLOCKED.equals(f.action),"scoped unlock receiver");
+                    if(racing||denied)unlock.run();
+                    if(denied)throw new SecurityException("receiver denied");
+                    saved.set(r);return null;
+                }
+                @Override public void unregisterReceiver(BroadcastReceiver r){
+                    io();check(saved.get()==r,"unexpected receiver");removals.incrementAndGet();
+                }
+            };
+            var workerField=FeatureSettings.class.getDeclaredField("CONFIG_WORKER");workerField.setAccessible(true);
+            var worker=(ScheduledThreadPoolExecutor)workerField.get(null);
+            FeatureSettings.snapshot(context);readerIdle();
+            if(!racing&&!denied){
+                saved.get().onReceive(context,new Intent("other"));
+                android.os.SystemClock.offset+=8*60*60*1000L;Thread.sleep(310);readerIdle();
+                check(worker.getQueue().isEmpty()&&providerSnapshotCalls.get()==2&&runtimeCalls.get()==2,
+                       "locked user must wait without any provider retry timer");
+                unlock.run();
+                saved.get().onReceive(context,new Intent(Intent.ACTION_USER_UNLOCKED));
+            }
+            until(()->FeatureSettings.snapshot(context).revision==45);readerIdle();
+            if(!denied)saved.get().onReceive(context,new Intent(Intent.ACTION_USER_UNLOCKED));
+            readerIdle();
+            check(registrations.get()==1&&removals.get()==(denied?0:1)&&observerRegistrations.get()==1,"receiver leaked or duplicated");
+            check(providerSnapshotCalls.get()==3&&runtimeCalls.get()==3&&worker.getQueue().isEmpty()&&wrongThread.get()==0,
+                  "one provider refresh on unlock or registration failure");
+            System.out.println("PASS "+args[0]+": observer restored once, no idle work");return;
+        }
+        if(args.length>0&&args[0].equals("failure_budget")){
+            REMOTE_GATE.countDown();providerGate.countDown();WRITE_GATE.countDown();
+            providerValue="8:1";Context context=new Context(new Resolver());
+            FeatureSettings.snapshot(context);until(()->FeatureSettings.verifiedSnapshot(context)!=null);readerIdle();
+            var retryField=FeatureSettings.class.getDeclaredField("RETRY_MS");retryField.setAccessible(true);
+            long[] retry=(long[])retryField.get(null);
+            check(Arrays.equals(retry,new long[]{250,500,1000,4000,15000,60000}),"failure budget must be finite and back off");
+            Arrays.fill(retry,15L); // accelerate the production worker only within this isolated process
+            var workerField=FeatureSettings.class.getDeclaredField("CONFIG_WORKER");workerField.setAccessible(true);
+            var worker=(ScheduledThreadPoolExecutor)workerField.get(null);
+            runtimeThrows=true;snapshotOutages.set(10000);
+            FeatureSettings.invalidateSnapshot();
+            int expected=1+2*(1+retry.length);
+            until(()->providerSnapshotCalls.get()>=expected&&runtimeCalls.get()>=expected);readerIdle();
+            for(int i=0;i<5760;i++){android.os.SystemClock.offset+=5000;FeatureSettings.snapshot(context);FeatureSettings.verifiedDisabled("flag");}
+            Thread.sleep(120);readerIdle();
+            check(worker.getQueue().isEmpty()&&providerSnapshotCalls.get()==expected&&runtimeCalls.get()==expected,"permanent outage restarted retries or left a heartbeat");
+            check(FeatureSettings.snapshot(context).revision==8,"temporary authority failure discarded confirmed state");
+            snapshotOutages.set(0);runtimeThrows=false;providerValue="9:0";observer.onChange(false);readerIdle();
+            check(FeatureSettings.snapshot(context).revision==9&&worker.getQueue().isEmpty(),"real event must recover after retry exhaustion");
+            System.out.println("PASS bounded outage: each channel made "+(expected-1)+" attempts across initial failure and "+retry.length+" backoffs, retained last good state, then zero reads until explicit recovery");
+            return;
+        }
+        if(args.length>0&&args[0].equals("observer_budget")){
+            REMOTE_GATE.countDown();providerGate.countDown();WRITE_GATE.countDown();providerValue="12:1";
+            AtomicInteger attempts=new AtomicInteger();
+            Context context=new Context(new Resolver(){
+                @Override public void registerContentObserver(Uri uri,boolean descendants,ContentObserver o){
+                    io();
+                    if(attempts.incrementAndGet()<=2)throw new SecurityException("host not visible yet");
+                    providerValue="13:0";super.registerContentObserver(uri,descendants,o);
+                }
+            });
+            FeatureSettings.snapshot(context);
+            until(()->FeatureSettings.verifiedSnapshot(context)!=null&&FeatureSettings.verifiedSnapshot(context).revision==13);
+            readerIdle();
+            check(attempts.get()==3&&observerRegistrations.get()==1&&providerSnapshotCalls.get()==2,"registration-only retry polled settings or missed the registration race");
+            Framework first=new Framework(),second=new Framework();remoteValue="13:0";FeatureSettings.attachFramework(first);readerIdle();
+            remoteValue="14:1";FeatureSettings.attachFramework(second);readerIdle();
+            check(first.remote.removals==1&&second.remote.registrations==1&&FeatureSettings.snapshot(context).revision==14,"stale framework retained listener ownership");
+            check(wrongThread.get()==0&&providerSnapshotCalls.get()==2,"framework-only reconnect read unrelated config transport");
+            System.out.println("PASS observer denial and recovery: a single successful registration closes an in-flight update, replacement framework owns one listener");
+            return;
+        }
+        if(args.length>0&&args[0].equals("event_read_budget")){
+            REMOTE_GATE.countDown();providerGate.countDown();WRITE_GATE.countDown();
+            remoteValue=providerValue="9:1";
+            Framework framework=new Framework();FeatureSettings.attachFramework(framework);
+            Context context=new Context(new Resolver());FeatureSettings.snapshot(context);
+            until(()->observer!=null&&providerSnapshotCalls.get()>0);readerIdle();
+            var workerField=FeatureSettings.class.getDeclaredField("CONFIG_WORKER");workerField.setAccessible(true);
+            var worker=(ScheduledThreadPoolExecutor)workerField.get(null);
+            int config=providerSnapshotCalls.get(),runtime=runtimeCalls.get(),mirror=mirrorReads.get();
+            check(config==1&&runtime==1&&worker.getQueue().isEmpty(),"healthy bootstrap leaves a read timer or duplicated provider call");
+            for(int i=0;i<5760;i++){
+                android.os.SystemClock.offset+=5000;
+                check(FeatureSettings.snapshot(context).revision==9&&!FeatureSettings.verifiedDisabled("flag"),"idle changed verified snapshot");
+                FeatureSettings.enabled(context,"flag");
+            }
+            Runnable seen=()->{};
+            FeatureSettings.addSnapshotListener(context,seen);FeatureSettings.removeSnapshotListener(seen);readerIdle();
+            check(providerSnapshotCalls.get()==config&&runtimeCalls.get()==runtime&&mirrorReads.get()==mirror&&worker.getQueue().isEmpty(),"8h hot reads scheduled IPC");
+            String uri="content://ls.augment.com.config/config";
+            providerValue="10:0";
+            observer.onChange(false,Uri.parse(uri));readerIdle();
+            check(FeatureSettings.snapshot(context).revision==10&&providerSnapshotCalls.get()==++config&&runtimeCalls.get()==runtime&&mirrorReads.get()==mirror,"edit fetched unrelated transports");
+            remoteValue="10:0";framework.remote.changed();readerIdle();
+            check(mirrorReads.get()==++mirror&&providerSnapshotCalls.get()==config&&runtimeCalls.get()==runtime,"mirror echo repeated provider IPC");
+            remoteValue=providerValue="11:1";framework.remote.changed();readerIdle();
+            check(FeatureSettings.snapshot(context).revision==11&&mirrorReads.get()==++mirror&&providerSnapshotCalls.get()==config,"mirror did not recover missed observer notification");
+            for(String part:new String[]{"/runtime","/telemetry"}){
+                observer.onChange(false,Uri.parse(uri+part));readerIdle();
+                check(providerSnapshotCalls.get()==config&&runtimeCalls.get()==++runtime&&mirrorReads.get()==mirror,"runtime event fetched configuration");
+            }
+            observer.onChange(false,Uri.parse(uri+"/live"));readerIdle();
+            check(runtimeCalls.get()==runtime,"unrelated host received live evidence request");
+            FeatureSettings.rememberDiagnosticProcess("system");
+            observer.onChange(false,Uri.parse(uri+"/live"));readerIdle();
+            check(runtimeCalls.get()==++runtime&&providerSnapshotCalls.get()==config,"live system evidence request lost or read config");
+            providerGate=new CountDownLatch(1);providerEntered=new CountDownLatch(1);
+            providerValue="12:0";observer.onChange(false,Uri.parse(uri));await(providerEntered);
+            providerValue="13:1";for(int i=0;i<500;i++)observer.onChange(false,Uri.parse(uri));
+            observer.onChange(false,Uri.parse(uri+"/runtime"));
+            providerGate.countDown();readerIdle();config+=2;runtime++;
+            check(FeatureSettings.snapshot(context).revision==13&&providerSnapshotCalls.get()==config&&runtimeCalls.get()==runtime,"overlapping notifications lost or not coalesced");
+            providerValue="14:0";observer.onChange(false);readerIdle();
+            check(FeatureSettings.snapshot(context).revision==14&&providerSnapshotCalls.get()==config+1&&runtimeCalls.get()==runtime+1,"old observer signature lost");
+            check(wrongThread.get()==0&&worker.getQueue().isEmpty(),"IPC on hooked thread or a scheduled heartbeat");
+            System.out.println("PASS 8h virtual idle + 5760 getter batches: 0 config/runtime/mirror reads after bootstrap. One provider read per edit, lost/legacy/overlapping notifications, isolated telemetry and runtime refresh.");
+            return;
+        }
         if(args.length>0&&args[0].equals("music_config")){
             var publish=FeatureSettings.class.getDeclaredMethod("publishSnapshot",ConfigSnapshot.class,boolean.class);
             publish.setAccessible(true);
@@ -684,5 +834,5 @@ with tempfile.TemporaryDirectory(prefix='ls-feature-settings-async-') as directo
     classes = temporary / 'classes'
     subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '17', '-d', str(classes), *files], check=True)
     subprocess.run(['java', '-cp', str(classes), 'ls.augment.com.hook.TestSettingsTargetMatcher'], check=True, timeout=20)
-    for case in ('music_config', 'host_context', 'remote', 'provider_only', 'hidden_binding', 'diagnostic_retry', 'verified_off_guard', 'boot_startup', 'provider_recovery', 'launcher_publication_wait', 'auxiliary_outage_observer', 'diagnostic_queue_full', 'home_readiness_priority'):
+    for case in ('unlock_wait', 'unlock_race', 'unlock_denied', 'failure_budget', 'observer_budget', 'event_read_budget', 'music_config', 'host_context', 'remote', 'provider_only', 'hidden_binding', 'diagnostic_retry', 'verified_off_guard', 'boot_startup', 'provider_recovery', 'launcher_publication_wait', 'auxiliary_outage_observer', 'diagnostic_queue_full', 'home_readiness_priority'):
         subprocess.run(['java', '-cp', str(classes), 'ls.augment.com.hook.TestFeatureSettingsAsync', case], check=True, timeout=20)

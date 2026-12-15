@@ -184,8 +184,8 @@ final class FanTileHook {
                 ||ls.augment.com.FanCapabilityEvidence.levels(FeatureSettings.diagnosticValue(context,"ls_augment_fan_control_installed"),ls.augment.com.FanHardwareIdentity.current());
     }
     private static boolean enhancementRequested(Context context) {
-        return levelCapability(context)
-                && FeatureSettings.enabled(context, ConfigSchema.FAN_TILE_ENHANCEMENT_ENABLED, false);
+        return FeatureSettings.enabled(context, ConfigSchema.FAN_TILE_ENHANCEMENT_ENABLED, false)
+                && levelCapability(context);
     }
     private static Field findField(Class<?> type, String name) throws NoSuchFieldException {
         for (Class<?> at = type; at != null; at = at.getSuperclass()) {
@@ -213,6 +213,8 @@ final class FanTileHook {
         final android.view.ViewTreeObserver.OnPreDrawListener resizeBackground = () -> { resizeNativeBackground(); return true; };
         Bundle snapshot = new Bundle();
         final Runnable capabilityRetry=this::retryCapability;
+        android.view.ViewTreeObserver sleepingObserver;
+        final android.view.ViewTreeObserver.OnPreDrawListener resumeWhenVisible = this::resumeIfVisible;
         boolean reading, sending, bypass, dragging, requested, enhanced, restoring;
         boolean nativeFirstChecked, nativeSecondChecked;
         boolean nativeSwitchOn;
@@ -301,6 +303,8 @@ final class FanTileHook {
             MAIN.removeCallbacks(poll);
             FeatureSettings.removeSnapshotListener(configurationListener);
             MAIN.removeCallbacks(capabilityRetry);
+            stopWaiting();
+            MAIN.removeCallbacks(configurationListener);
             setEnhanced(false);
         }
 
@@ -325,14 +329,45 @@ final class FanTileHook {
             if (enhanced) render();
         }
 
-        void retryCapability() { if(root.isAttachedToWindow())reconcileRequested(); }
+        void stopWaiting() {
+            if (sleepingObserver != null && sleepingObserver.isAlive())
+                sleepingObserver.removeOnPreDrawListener(resumeWhenVisible);
+            sleepingObserver = null;
+        }
+
+        boolean resumeIfVisible() {
+            if (sleepingObserver != null && VisibleUiRefresh.visible(root)) {
+                stopWaiting();
+                // Never query capabilities or change the native hierarchy in pre-draw.
+                MAIN.removeCallbacks(configurationListener);
+                MAIN.post(configurationListener);
+            }
+            return true;
+        }
+
+        void waitForVisibility() {
+            MAIN.removeCallbacks(poll);
+            MAIN.removeCallbacks(capabilityRetry);
+            if (!root.isAttachedToWindow()) return;
+            android.view.ViewTreeObserver observer = root.getViewTreeObserver();
+            if (observer == sleepingObserver || !observer.isAlive()) return;
+            stopWaiting();
+            sleepingObserver = observer;
+            observer.addOnPreDrawListener(resumeWhenVisible);
+        }
+
+        void retryCapability() { if(root.isAttachedToWindow()) reconcileRequested(); }
         void reconcileRequested() {
             ConfigSnapshot config = FeatureSettings.snapshot(context);
-            boolean next = levelCapability(context)
-                    && "1".equals(config.get(ConfigSchema.FAN_TILE_ENHANCEMENT_ENABLED));
-            if(!next&&"1".equals(config.get(ConfigSchema.FAN_TILE_ENHANCEMENT_ENABLED))&&root.isAttachedToWindow()) {
-                MAIN.removeCallbacks(capabilityRetry);MAIN.postDelayed(capabilityRetry,1200);
-            }else MAIN.removeCallbacks(capabilityRetry);
+            boolean wanted = "1".equals(config.get(ConfigSchema.FAN_TILE_ENHANCEMENT_ENABLED));
+            if (wanted && !VisibleUiRefresh.visible(root)) {
+                waitForVisibility();
+                return;
+            }
+            stopWaiting();
+            boolean next = wanted && levelCapability(context);
+            MAIN.removeCallbacks(capabilityRetry);
+            if (wanted && !next) MAIN.postDelayed(capabilityRetry, 1200);
             boolean changed = next != requested;
             if (changed) {
                 requested = next; generation++; reading = false; sending = false;
@@ -347,7 +382,7 @@ final class FanTileHook {
             setEnhanced(requested);
             if (requested && (changed || configurationChanged || remount)) {
                 render();
-                if (root.isAttachedToWindow()) { MAIN.removeCallbacks(poll); MAIN.post(poll); }
+                schedule(0);
             }
         }
 
@@ -374,9 +409,7 @@ final class FanTileHook {
 
         void configurationChanged() {
             reconcileRequested();
-            if (requested && root.isAttachedToWindow()) {
-                MAIN.removeCallbacks(poll); MAIN.post(poll);
-            }
+            if (requested) schedule(0);
         }
 
         boolean isEnhanced() {
@@ -435,7 +468,7 @@ final class FanTileHook {
         // Names belong to runtime OEM/module packages, not this APK's compile-time resources; preserve missing-resource fallback.
         //noinspection DiscouragedApi
         void resizeNativeBackground() {
-            if (!isEnhanced() || !root.isShown()) return;
+            if (!enhanced || !requested || !root.isShown()) return;
             for (android.view.ViewParent p = root.getParent(); p instanceof ViewGroup; p = p.getParent()) {
                 if (!"com.zte.mifavor.qs.QSDetail".equals(p.getClass().getName())) continue;
                 ViewGroup detail = (ViewGroup) p;
@@ -460,8 +493,8 @@ final class FanTileHook {
 
         void read() {
             reconcileRequested();
-            if (!requested || !root.isAttachedToWindow()) return;
-            if (!root.isShown() || reading || sending) { schedule(); return; }
+            if (!requested || sleepingObserver != null || !root.isAttachedToWindow()) return;
+            if (reading || sending) { schedule(1200); return; }
             reading = true; final int requestGeneration = generation;
             WORKER.execute(() -> {
                 Bundle value;
@@ -475,7 +508,7 @@ final class FanTileHook {
                             && result.getLong("revision", -1L) < configurationRevision) {
                         // A config notification may arrive while telemetry is being
                         // sampled. Keep the newer saved choice and refresh the data.
-                        MAIN.removeCallbacks(poll); MAIN.post(poll); return;
+                        schedule(0); return;
                     }
                     if (result != null && result.getBoolean("ok")) {
                         snapshot = result;
@@ -487,14 +520,20 @@ final class FanTileHook {
                     }
                     if (pending >= 0 && (snapshot.getInt("selected", -1) == pending
                             || SystemClock.elapsedRealtime() - pendingSince > 6000)) pending = -1;
-                    render(); schedule();
+                    render(); schedule(1200);
                 });
             });
         }
-        void schedule() { MAIN.removeCallbacks(poll); if (requested && root.isAttachedToWindow()) MAIN.postDelayed(poll, 1200); }
+        void schedule(long delay) {
+            MAIN.removeCallbacks(poll);
+            if (!requested || !root.isAttachedToWindow()) return;
+            if (!VisibleUiRefresh.visible(root)) { waitForVisibility(); return; }
+            if (delay == 0) MAIN.post(poll);
+            else MAIN.postDelayed(poll, delay);
+        }
 
         void select(int level, Runnable nativeClick) {
-            if (!isEnhanced() || !snapshot.getBoolean("ok") || !snapshot.getBoolean("supported")
+            if (!VisibleUiRefresh.visible(root) || !isEnhanced() || !snapshot.getBoolean("ok") || !snapshot.getBoolean("supported")
                     || snapshot.getBoolean("measuring") || sending || !root.isAttachedToWindow()) return;
             final int requestGeneration = generation;
             final long revision = snapshot.getLong("revision", -1L);
@@ -514,7 +553,7 @@ final class FanTileHook {
                         pending = level; pendingSince = SystemClock.elapsedRealtime();
                         if (nativeClick != null) nativeClick.run();
                     } else Toast.makeText(context, reply == null ? "风扇控制暂时不可用" : reply.getString("message", "风扇档位未保存"), Toast.LENGTH_SHORT).show();
-                    render(); MAIN.removeCallbacks(poll); MAIN.post(poll);
+                    render(); schedule(0);
                 });
             });
         }

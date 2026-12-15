@@ -322,6 +322,7 @@ final class SystemUiHook {
         String lastReportedError = null;
         boolean ticking,scheduled,milliseconds,listening,nativeFallback;
         boolean refreshPending,wakePending,screenOff;
+        final WakeCheck wakeCheck=new WakeCheck();
         TextView wantedClock;
         final Runnable settingsListener=this::refreshSettings;
         final android.content.BroadcastReceiver lifecycle=new android.content.BroadcastReceiver(){
@@ -420,6 +421,7 @@ final class SystemUiHook {
             }catch(RuntimeException ignored){}
         }
         void detach(){
+            wakeCheck.cancel();
             clearDeferredRefresh();cancelScheduled();FeatureSettings.removeSnapshotListener(settingsListener);
             if(listening){try{clock.getContext().unregisterReceiver(lifecycle);}catch(RuntimeException ignored){}
                 if(clock.getViewTreeObserver().isAlive())clock.getViewTreeObserver().removeOnGlobalLayoutListener(this);}
@@ -434,9 +436,9 @@ final class SystemUiHook {
         void onClockEvent(String action){
             if(!listening)return;
             cancelScheduled();
-            if(android.content.Intent.ACTION_SCREEN_OFF.equals(action)){screenOff=true;clearDeferredRefresh();return;}
+            if(android.content.Intent.ACTION_SCREEN_OFF.equals(action)){screenOff=true;wakeCheck.cancel();clearDeferredRefresh();return;}
             boolean wake=android.content.Intent.ACTION_SCREEN_ON.equals(action);
-            if(wake)screenOff=false;
+            if(wake){screenOff=false;wakeCheck.cancel();}
             if(canRun()){refreshVisibleClock(wake);return;}
             if(wake&&!wakePending){
                 wakePending=true;
@@ -463,10 +465,69 @@ final class SystemUiHook {
             // Snapshot the presentation before formatting can replace empty text.
             if(wake||deferred)StatusBarGridHook.reportClockPresentation(clock);
             updateClock(clock,false);
-            if(!listening||!(wake||deferred))return;
-            if(nativeFallback)HookTelemetry.event("CLOCK","native_fallback");
-            else if(deferred)HookTelemetry.event("CLOCK","visible_refresh");
-            else HookTelemetry.event("CLOCK","wake_refreshed");
+            if(listening&&(wake||deferred))wakeCheck.start(deferred);
+        }
+        /** A window can report isShown before its first layout, or fade again after that layout. */
+        final class WakeCheck implements android.view.ViewTreeObserver.OnDrawListener {
+            private static final int[] DELAYS={48,144,320,480,640};
+            private final Runnable verify=this::checkFrame;
+            private android.view.ViewTreeObserver observer;
+            private View root;
+            private int step,stable,repairs;
+            private boolean deferred,drawn;
+            void start(boolean wasDeferred){
+                cancel();
+                root=StatusBarGridHook.clockRoot(clock);
+                if(root==null)return;
+                deferred=wasDeferred;step=stable=repairs=0;drawn=false;
+                observer=clock.getViewTreeObserver();
+                if(!observer.isAlive()){cancel();return;}
+                observer.addOnDrawListener(this);
+                StatusBarGridHook.invalidateLayout(clock);
+                clock.invalidate();
+                clock.postOnAnimationDelayed(verify,DELAYS[0]);
+            }
+            @Override public void onDraw(){drawn=true;}
+            void cancel(){
+                if(observer!=null){
+                    clock.removeCallbacks(verify);
+                    if(observer.isAlive())observer.removeOnDrawListener(this);
+                }
+                observer=null;root=null;
+            }
+            void checkFrame(){
+                if(observer==null)return;
+                if(!listening||screenOff||!clock.isAttachedToWindow()||!observer.isAlive()
+                        ||root!=StatusBarGridHook.clockRoot(clock)){cancel();return;}
+                if(!canRun()){
+                    cancel();cancelScheduled();wakePending=true;deferRefresh();return;
+                }
+                String issue=nativeFallback?"native_fallback":StatusBarGridHook.clockIssue(clock);
+                if(issue==null&&!drawn)issue="draw_pending";
+                if(issue==null){
+                    stable++;
+                    // Verify again past the common unlock transition, including minute-only clocks.
+                    if(step>=2&&stable>=2){
+                        if(repairs>0)HookTelemetry.event("CLOCK","wake_repaired");
+                        HookTelemetry.event("CLOCK",deferred?"visible_refresh":"wake_refreshed");
+                        cancel();return;
+                    }
+                }else{
+                    stable=0;
+                    HookTelemetry.event("CLOCK",issue);
+                    if(step+1<DELAYS.length&&repairs<2){
+                        drawn=false;
+                        updateClock(clock,false);
+                        if(observer==null||!listening)return;
+                        StatusBarGridHook.recoverClock(clock,repairs++==0);
+                    }
+                }
+                if(++step>=DELAYS.length){
+                    HookTelemetry.event("CLOCK","wake_unconfirmed");
+                    cancel();return;
+                }
+                clock.postOnAnimationDelayed(verify,DELAYS[step]);
+            }
         }
         @Override public void onViewAttachedToWindow(View view){attach();updateClock(clock,false);}
         @Override public void onViewDetachedFromWindow(View view){detach();}

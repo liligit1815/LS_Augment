@@ -211,7 +211,7 @@ final class ConfigResetController {
 final class ScopeRestartDialog {static final String DEVICE="device";static android.app.Dialog last;static android.app.Dialog show(Context c,String s){last=new android.app.Dialog();last.show();return last;}}
 final class BuildConfig {static final String VERSION_NAME="offline";}
 final class AuditLog {static final List<String> events=new ArrayList<>();static void write(Context c,String event,String detail){events.add(event);}}
-final class ScreenAutomation {static void sync(Context c){throw new AssertionError("automation write forbidden");}}
+final class ScreenAutomation {static void removeLegacyNotification(Context c){throw new AssertionError("automation write forbidden");}}
 final class LauncherOptions {static final String CLEANUP_ICON="ls_augment_rm_launcher_cleanup_icon";}
 final class LauncherIconStore {static File file(Context c,String hash){return new File(c.getCacheDir(),"missing-icon-"+hash);}static File directory(Context c){throw new AssertionError("media directory write forbidden");}}
 final class ManagedFont {static final int MAX_BYTES=4*1024*1024;static File file(Context c,String hash){return new File(c.getCacheDir(),"missing-font-"+hash);}
@@ -334,6 +334,11 @@ public final class TestTransferActionHost {
   test("unknown activity result never writes provider or opens import",()->{var a=host("import",null);flush(a);document(a,valid());picked(a,99);flush(a);check(a.resolver.reads==0&&a.resolver.writes==0&&AlertDialog.shown.isEmpty(),"unrelated activity result dispatched I/O");a.onDestroy();});
   test("import retains pending identities without binding current space",()->{var a=host("import",null);flush(a);prepare(a,doc(new JSONObject().put(ConfigSchema.HIDE_TARGETS,"v3:10:42:"+PKG+";0:"+PKG)));check(RootHideManager.validations==1&&RootHideManager.lastTargets.size()==2&&RootHideManager.lastTargets.stream().noneMatch(t->t.isBound()),"import auto-bound saved user IDs");check(RootHideManager.lastTargets.stream().anyMatch(t->t.userSerial==42),"source serial discarded");dialog("导入配置").negative();flush(a);returned(a);a.onDestroy();});
   for(String raw:new String[]{"v9:10:42:"+PKG,"10:"+PKG+";bad"," v3:10:42:"+PKG,"x".repeat(65537)})test("malformed target import is rejected length="+raw.length(),()->{var a=host("import",null);flush(a);rejects(a,doc(new JSONObject().put(ConfigSchema.HIDE_TARGETS,raw)));a.onDestroy();});
+        test("old island controls ignored without dropping current settings",()->{
+            JSONObject keys=new JSONObject().put("flag","1").put("ls_augment_rm_island_width","120")
+                    .put(NativeIslandSceneOptions.key("media"),"1").put(NativeIslandSceneOptions.key("charging"),"0");
+            check(ConfigTransferActivity.importSettings(keys).equals(Map.of("flag","1")),"retired fields imported or active setting lost");
+        });
   test("unknown configuration key is rejected",()->{var a=host("import",null);flush(a);rejects(a,doc(new JSONObject().put("unknown","1")));a.onDestroy();});
   test("non-string setting is rejected",()->{var a=host("import",null);flush(a);rejects(a,doc(new JSONObject().put("flag",1)));a.onDestroy();});
   test("invalid normalized setting is rejected",()->{var a=host("import",null);flush(a);rejects(a,doc(new JSONObject().put("flag","bad")));a.onDestroy();});
@@ -373,6 +378,22 @@ def target_model():
     return text[start:end]
 
 
+def island_import_sources():
+    registry = (SRC / "IslandSceneRegistry.java").read_text(encoding="utf-8")
+    native = (SRC / "NativeIslandSceneOptions.java").read_text(encoding="utf-8")
+    # Use the production filter and key builder, without bringing in UI dependencies.
+    start = registry.index("static boolean retiredSetting(")
+    retired = registry[start:registry.index("}", start) + 1]
+    start = native.index("public static final String ENABLED")
+    enabled = native[start:native.index(";", start) + 1]
+    start = native.index("public static String key(")
+    key = native[start:native.index("}", start) + 1]
+    return {
+        "ls/augment/com/IslandSceneRegistry.java": "package ls.augment.com;final class IslandSceneRegistry {" + retired + "}",
+        "ls/augment/com/NativeIslandSceneOptions.java": "package ls.augment.com;final class NativeIslandSceneOptions {" + enabled + key + "}",
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--activity-source", type=Path, default=SRC / "ConfigTransferActivity.java",
@@ -388,6 +409,7 @@ static boolean contains(String key){return key.equals("flag")||''' + "||".join(
 static String normalize(String key,String value){return key.equals("flag")&&!value.matches("[01]")?null:value;}}
 '''
     sources = dict(STUBS)
+    sources.update(island_import_sources())
     sources.update({
         "ls/augment/com/ConfigTransferActivity.java": activity,
         "ls/augment/com/HideTargetCodec.java": (SRC / "HideTargetCodec.java").read_text(encoding="utf-8-sig"),

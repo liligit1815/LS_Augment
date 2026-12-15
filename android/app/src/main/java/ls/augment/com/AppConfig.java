@@ -260,11 +260,14 @@ final class AppConfig {
         return diagnosticValue(context,key);
     }
     static String diagnosticValue(Context context,String key) {
-        if(CompetitiveKeyOptions.READY.equals(key)){
-            String current=TelemetryCapture.competitiveValue();
-            if(!current.isEmpty())return current;
+        if (!LiveDiagnosticValues.owns(key))
+            return context.getSharedPreferences(DIAGNOSTICS, Context.MODE_PRIVATE).getString(key, "");
+        String value = LiveDiagnosticValues.read(key);
+        if (CompetitiveKeyOptions.READY.equals(key)) {
+            String current = TelemetryCapture.competitiveValue();
+            if (!current.isEmpty()) return current;
         }
-        return LiveDiagnosticValues.owns(key)?LiveDiagnosticValues.read(key):context.getSharedPreferences(DIAGNOSTICS, Context.MODE_PRIVATE).getString(key, "");
+        return value;
     }
 
     private Map<String, String> snapshotLocked() {
@@ -397,6 +400,13 @@ final class AppConfig {
                     next.put(TGK_RAPID_FIRE_ENABLED, "0");
                 }
             }
+            // Compare the normalized, merged edit (including derived switches) under the same
+            // lock as the write. A failed optimistic SharedPreferences edit still needs repair.
+            if (!replace && !prefs.needsConfirmation() && unchanged(clean)) {
+                String issue = restoreCompetitiveIfDisabled(clean);
+                return new SaveResult(true, "配置未变化" + issue,
+                        FrameworkConfigSync.isPublished(configSnapshot()));
+            }
             long now = Math.max(1L, System.currentTimeMillis());
             long revision = Math.max(prefs.getLong(SNAPSHOT_REVISION, 1L) + 1L, now);
             runtime = ConfigSnapshot.create(revision, now, next);
@@ -413,6 +423,8 @@ final class AppConfig {
             if (replace) editor.clear().putBoolean(PRIVATE_INITIALIZED, true)
                     .putBoolean("approved_ui_migration_v1", true)
                     .putBoolean("freeform_independent_migration_v1", true)
+                    .putBoolean("duo_island_unified_owner_v1", true)
+                    .putBoolean("notification_cascade_only_v1", true)
                     .putBoolean("fan_fixed_levels_only_v1", true)
                     .putBoolean("recents_memory_unified_layout_v1", true)
                     .putBoolean("recents_memory_unified_size_v1", true);
@@ -428,16 +440,14 @@ final class AppConfig {
                 }
                 return rejected(updates, "无法写入应用配置");
             }
-            if(clean.containsKey(CompetitiveKeyOptions.ENABLED)
-                    &&!ConfigSchema.truthy(clean.get(CompetitiveKeyOptions.ENABLED))&&!ResetWriteFence.blocked()){
-                ModuleSystemSettings.RestoreResult restored=ModuleSystemSettings.restoreOne(context,"system",CompetitiveKeyOptions.NATIVE_SETTING);
-                if(!restored.success)competitiveRecoveryIssue="；竞技键已关闭，"+restored.message;
-            }
+            snapshotSource = prefs.getAll();
+            publishedSnapshot = runtime;
+            competitiveRecoveryIssue = restoreCompetitiveIfDisabled(clean);
         }
         // Publish the committed private state immediately; no Root command is part of saving.
         try {
             context.getContentResolver().notifyChange(
-                    Uri.parse("content://" + PROVIDER_AUTHORITY + "/config"), null);
+                    Uri.parse("content://" + PROVIDER_AUTHORITY + "/config"), null, 0);
         } catch (RuntimeException ignored) { }
         AuditLog.write(context,"CONFIG_SAVE","keys="+String.join(",",clean.keySet()));
         FrameworkConfigSync.request();
@@ -448,6 +458,23 @@ final class AppConfig {
         }
         return new SaveResult(true, (synced ? "配置已保存并同步" :
                 "配置已保存；启动配置正在后台同步")+competitiveRecoveryIssue, synced);
+    }
+
+    private boolean unchanged(Map<String, String> clean) {
+        for (Map.Entry<String, String> entry : clean.entrySet()) {
+            String key = entry.getKey();
+            String stored = prefs.contains(key) ? prefs.getString(key, null) : DEFAULTS.get(key);
+            if (!entry.getValue().equals(stored)) return false;
+        }
+        return true;
+    }
+
+    private String restoreCompetitiveIfDisabled(Map<String, String> clean) {
+        if (!clean.containsKey(CompetitiveKeyOptions.ENABLED)
+                || ConfigSchema.truthy(clean.get(CompetitiveKeyOptions.ENABLED)) || ResetWriteFence.blocked()) return "";
+        ModuleSystemSettings.RestoreResult restored = ModuleSystemSettings.restoreOne(
+                context, "system", CompetitiveKeyOptions.NATIVE_SETTING);
+        return restored.success ? "" : "；竞技键已关闭，" + restored.message;
     }
 
     private SaveResult rejected(Map<String,String> updates, String message) {

@@ -152,7 +152,7 @@ public final class DiagnosticPipelineBridge{public static Bundle record(Context 
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
             files.append(target)
-        files += [SRC / (name + ".java") for name in ("HookTargetRegistry", "AtomicWorkbenchGesturePolicy", "AtomicWorkbenchLogPolicy", "ShoulderSwitchLogPolicy", "BoundedLog", "DiagnosticStore", "TelemetryCapture", "hook/HookTelemetry", "hook/HookTelemetryObserver")]
+        files += [SRC / (name + ".java") for name in ("HookTargetRegistry", "AtomicWorkbenchGesturePolicy", "AtomicWorkbenchLogPolicy", "ShoulderSwitchLogPolicy", "BoundedLog", "FeedbackEvents", "DiagnosticStore", "TelemetryCapture", "hook/HookTelemetry", "hook/HookTelemetryObserver")]
         cp = os.pathsep.join(map(str, (args.json_jar, args.api_jar)))
         suffix = ".exe" if os.name == "nt" else ""
         subprocess.run([str(args.java_home / ("bin/javac" + suffix)), "-encoding", "UTF-8", "--release", "17", "-cp", cp, "-d", str(folder), *map(str, files)], check=True)

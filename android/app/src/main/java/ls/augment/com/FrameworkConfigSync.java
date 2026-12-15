@@ -21,6 +21,10 @@ final class FrameworkConfigSync {
     private static volatile Context application;
     private static boolean initialized;
     private static volatile Publication published;
+    // Guarded by PUBLICATION. RemotePreferences can expose a failed edit in memory.
+    private static boolean unconfirmed;
+    private static final int TRANSIENT_FAILURE = 2;
+    private static final int[] RETRY_SECONDS = {1, 4, 16, 60};
     private FrameworkConfigSync() { }
 
     private static final class Publication {
@@ -43,21 +47,34 @@ final class FrameworkConfigSync {
         if (initialized) return;
         initialized = true;
         ModuleScopeService.addListener(FrameworkConfigSync::request);
-        WORKER.scheduleWithFixedDelay(FrameworkConfigSync::request, 0, 30, TimeUnit.SECONDS);
+        request();
     }
 
     static void request() {
         if (application == null) return;
-        REQUESTS.incrementAndGet();
+        long generation = REQUESTS.incrementAndGet();
+        enqueue(generation, 0);
+    }
+
+    private static void enqueue(long generation, int attempt) {
         if (!QUEUED.compareAndSet(false, true)) return;
         WORKER.execute(() -> {
-            long generation = REQUESTS.get();
+            long current = REQUESTS.get();
+            int failures = current == generation ? attempt : 0;
             try {
                 RootShell.Result result = publish(application);
                 if (result.isSuccess()) LegacySettingsMigration.request(application);
+                else if (result.exitCode == TRANSIENT_FAILURE && failures < RETRY_SECONDS.length) {
+                    // A newer save/bind supersedes this one-shot retry. Disconnection waits
+                    // for the service callback instead of starting a background heartbeat.
+                    WORKER.schedule(() -> {
+                        if (REQUESTS.get() == current) enqueue(current, failures + 1);
+                    }, RETRY_SECONDS[failures], TimeUnit.SECONDS);
+                }
             } finally {
                 QUEUED.set(false);
-                if (REQUESTS.get() != generation) request();
+                long latest = REQUESTS.get();
+                if (latest != current) enqueue(latest, 0);
             }
         });
     }
@@ -81,24 +98,38 @@ final class FrameworkConfigSync {
                     return new RootShell.Result(1, "当前框架不支持启动配置同步", false);
                 ConfigSnapshot snapshot = new AppConfig(context).configSnapshot();
                 Map<String, ?> runtime = RuntimeStateStore.values(context);
+                String serialized = snapshot.serialize();
                 Publication previous = published;
-                if (!replaceRemote && previous != null && service == previous.service && snapshot.serialize().equals(previous.snapshot)
-                        && runtime.equals(previous.runtime))
+                boolean known = previous != null && service == previous.service && !unconfirmed && !replaceRemote;
+                if (known && serialized.equals(previous.snapshot) && runtime.equals(previous.runtime))
                     return new RootShell.Result(0, "框架配置已同步", false);
                 SharedPreferences remote = service.getRemotePreferences(RemoteConfig.GROUP);
-                SharedPreferences.Editor edit = remote.edit();
-                if (replaceRemote) edit.clear();
-                boolean saved = edit.putString(RemoteConfig.SNAPSHOT, snapshot.serialize())
-                        .putString(RemoteConfig.HIDDEN, (String) runtime.get(RemoteConfig.HIDDEN))
-                        .putString(RemoteConfig.TILE, (String) runtime.get(RemoteConfig.TILE))
-                        .putLong(RemoteConfig.RUNTIME_REVISION, (Long) runtime.get(RemoteConfig.RUNTIME_REVISION))
-                        .commit();
-                if (saved) {
-                    published = new Publication(service, snapshot.serialize(), runtime);
+                // A restart/rebind may find an already current boot copy. Normal edits use
+                // the last confirmed publication and never rewrite the unchanged section.
+                Map<String, ?> stored = null;
+                if (!known && !unconfirmed && !replaceRemote) {
+                    try { stored = remote.getAll(); } catch (UnsupportedOperationException ignored) { }
                 }
-                return new RootShell.Result(saved ? 0 : 1, saved ? "框架配置已同步" : "框架配置同步失败", false);
+                boolean configChanged = known ? !serialized.equals(previous.snapshot)
+                        : stored == null || !serialized.equals(stored.get(RemoteConfig.SNAPSHOT));
+                boolean runtimeChanged = known ? !runtime.equals(previous.runtime)
+                        : stored == null || !stored.entrySet().containsAll(runtime.entrySet());
+                if (configChanged || runtimeChanged) {
+                    SharedPreferences.Editor edit = remote.edit();
+                    if (replaceRemote) edit.clear();
+                    if (configChanged) edit.putString(RemoteConfig.SNAPSHOT, serialized);
+                    if (runtimeChanged) edit.putString(RemoteConfig.HIDDEN, (String) runtime.get(RemoteConfig.HIDDEN))
+                            .putString(RemoteConfig.TILE, (String) runtime.get(RemoteConfig.TILE))
+                            .putLong(RemoteConfig.RUNTIME_REVISION, (Long) runtime.get(RemoteConfig.RUNTIME_REVISION));
+                    unconfirmed = true;
+                    published = null;
+                    if (!edit.commit()) return new RootShell.Result(TRANSIENT_FAILURE, "框架配置同步失败", false);
+                    unconfirmed = false;
+                }
+                published = new Publication(service, serialized, runtime);
+                return new RootShell.Result(0, "框架配置已同步", false);
             } catch (RuntimeException unavailable) {
-                return new RootShell.Result(1, "框架暂不可用，已保留本地配置", false);
+                return new RootShell.Result(TRANSIENT_FAILURE, "框架暂不可用，已保留本地配置", false);
             }
         }
     }

@@ -30,7 +30,7 @@ public abstract class Context {
 }""",
     "android/content/ContentResolver.java": """package android.content;
 public class ContentResolver { public int notifications;
- public void notifyChange(android.net.Uri uri,Object observer){notifications++;} }
+    public void notifyChange(android.net.Uri uri,Object observer,int flags){if(flags!=0)throw new AssertionError("unexpected network sync");notifications++;} }
 """,
     "android/content/pm/PackageManager.java": """package android.content.pm;
 public class PackageManager { public final java.util.Map<Integer,String[]> packages=new java.util.HashMap<>();

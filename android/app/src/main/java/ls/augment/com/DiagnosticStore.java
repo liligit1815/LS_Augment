@@ -63,7 +63,11 @@ final class DiagnosticStore {
             phase="snapshot_store";
             snapshot.put("sourceUid",uid).put("receivedAt",System.currentTimeMillis())
                     .put("receivedBoot",RuntimeEnvironment.bootCount(context));
-            TelemetryCapture.record(snapshot,extras.getString("telemetrySession",""),extras.getLong("telemetryCapture",0));
+            String session=extras.getString("telemetrySession","");
+            TelemetryCapture.record(snapshot,session,extras.getLong("telemetryCapture",0));
+            if (uid == 1000 && ("system".equals(snapshot.optString("process"))
+                    || "system_server".equals(snapshot.optString("process"))))
+                TelemetryCapture.competitiveObservation(uid,pid,session,extras);
             AppConfig config=null;
             if(batch!=null&&!batch.terminalError.isEmpty())return appendUnconfirmed(result,batch.terminalError);
             if(batch!=null&&batch.accepted){result.putBoolean("ok",true);result.putBoolean("duplicateBatch",true);return result;}

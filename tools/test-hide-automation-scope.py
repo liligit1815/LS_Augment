@@ -211,7 +211,7 @@ class AppConfig {
     SaveResult save(Map<String, String> update) { values.putAll(update); saves++; return new SaveResult(); }
     static final class SaveResult { boolean success = true; String message = "saved"; }
 }
-class ScreenAutomation { static void sync(Object context) { } }
+class ScreenAutomation { static void removeLegacyNotification(Object context) { } }
 class ModuleNavigation { static void open(Object owner, String route) { } }
 class AuditLog { static void write(Object context, String action, String message) { } }
 // Reset fencing belongs to its own regression suite; this scope fixture has no reset.

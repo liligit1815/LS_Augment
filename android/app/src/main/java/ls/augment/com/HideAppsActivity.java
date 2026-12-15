@@ -854,7 +854,7 @@ public class HideAppsActivity extends Activity implements ModuleNavigation.Ances
                     if(!settingsSaved)targetsResult=RootHideManager.OperationResult.success(
                             "名单已保存，但设置未保存："+saved.message);
                 }
-                if(targetsResult.success&&settingsSaved)ScreenAutomation.sync(this);
+                if(targetsResult.success&&settingsSaved)ScreenAutomation.removeLegacyNotification(this);
             } catch (RuntimeException error) {
                 targetsResult = RootHideManager.OperationResult.failure("保存未完成："
                         + error.getClass().getSimpleName() + "。修改仍保留在当前页面。");

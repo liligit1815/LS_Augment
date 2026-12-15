@@ -7,8 +7,6 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.database.ContentObserver;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -80,8 +78,8 @@ final class FreeformHook {
     // Process-owned hook/controller or explicitly retired session; retain its existing owner lifecycle (see stage3 lint ledger).
     //noinspection StaticFieldLeak
     private static volatile Context context;
-    private static volatile boolean observerInstalled;
-    private static volatile Handler configHandler;
+    private static volatile boolean observingConfig;
+    private static final Runnable CONFIG_CHANGED = FreeformHook::refreshConfig;
     private static long configRevision=-1;
     private static volatile long lastDiagnostic;
     private static final ThreadLocal<Integer> LIMIT_BYPASS_DEPTH = new ThreadLocal<>();
@@ -1239,31 +1237,22 @@ final class FreeformHook {
     private static void bindContext(Context value) {
         if (value == null) return;
         context = value;
-        if (configHandler != null) return;
+        if (observingConfig) return;
         synchronized (FreeformHook.class) {
-            if (configHandler != null) return;
-            android.os.HandlerThread thread=new android.os.HandlerThread("LS-freeform-config",android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            thread.start();Handler handler=new Handler(thread.getLooper());configHandler=handler;
-            FeatureSettings.addSnapshotListener(value,()->handler.post(FreeformHook::refreshConfig));
-            handler.post(new Runnable(){public void run(){
-                if(!observerInstalled){
-                    ContentObserver observer=new ContentObserver(handler){@Override public void onChange(boolean self){
-                        FeatureSettings.invalidateSnapshot();refreshConfig();
-                    }};
-                    try{
-                        context.getContentResolver().registerContentObserver(Uri.parse("content://ls.augment.com.config/config"),true,observer);
-                        observerInstalled=true;
-                    }catch(Throwable ignored){try{context.getContentResolver().unregisterContentObserver(observer);}catch(Throwable cleanup){}}
-                }
-                // Early boot can precede the provider/observer service. A bounded
-                // background refresh also recovers a missed change after boot.
-                FeatureSettings.invalidateSnapshot();refreshConfig();handler.postDelayed(this,5000);
-            }});
+            if (observingConfig) return;
+            // One process-wide observer owns boot recovery and change delivery. This
+            // callback only consumes the already published, immutable configuration.
+            observingConfig = FeatureSettings.addSnapshotListener(value, CONFIG_CHANGED);
+            if (!observingConfig) FeatureSettings.snapshot(value);
         }
     }
 
     private static void ensureContext(Object owner) {
-        if (context != null || owner == null) return;
+        if (context != null) {
+            if (!observingConfig) bindContext(context);
+            return;
+        }
+        if (owner == null) return;
         Context value = owner instanceof Context ? (Context) owner : null;
         if (value == null) {
             Object nested = field(owner, "mContext");

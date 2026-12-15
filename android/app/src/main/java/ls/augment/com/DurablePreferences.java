@@ -17,6 +17,7 @@ final class DurablePreferences {
     }
 
     Map<String, ?> getAll() { return confirmed; }
+    boolean needsConfirmation() { return needsConfirmation; }
     boolean contains(String key) { return confirmed.containsKey(key); }
     String getString(String key, String fallback) {
         Object value = confirmed.get(key); return value instanceof String ? (String) value : fallback;

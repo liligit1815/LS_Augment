@@ -15,10 +15,12 @@ import ls.augment.com.BuildConfig;
 import ls.augment.com.ConfigSchema;
 import ls.augment.com.ConfigSnapshot;
 import ls.augment.com.LiquidCoolingPolicy;
+import ls.augment.com.LiquidCoolingPolicy.Driver;
 
 /** Only changes the return value consumed by the OEM's own flow-speed setter. */
 final class LiquidCoolingHook {
     private static final String OEM="com.zte.liquidcooling.";
+    private static final int[] RETRY_MS={3_000,12_000,45_000,120_000};
     private final Method start, update, setter, resolve, read, turbo;
     private final Field context, handler, state, current, last, shutdown, mode;
     private volatile Session owner;
@@ -103,10 +105,13 @@ final class LiquidCoolingHook {
 
     private synchronized void attach(Object controller)throws ReflectiveOperationException{
         Session previous=owner;
-        if(previous!=null&&previous.controller==controller)return;
+        if(previous!=null&&previous.controller==controller){
+            previous.queue.post(previous::onControllerRestart);
+            return;
+        }
         Session session=new Session(controller);
         owner=session;
-        if(previous!=null)FeatureSettings.removeSnapshotListener(previous.listener);
+        if(previous!=null)previous.detach();
         session.queue.post(session::initialize);
     }
 
@@ -117,7 +122,11 @@ final class LiquidCoolingHook {
         final Handler queue;
         final Runnable listener;
         final Runnable verify=this::checkReadback;
-        boolean ready, maximum, validating, failed;
+        final Runnable retry=this::beginProbe;
+        boolean ready, validating, failed, probing, retryExhausted;
+        boolean retryPending, deferMid;
+        int attempts;
+        Driver driver=Driver.UNKNOWN;
         String requested="", applied="";
 
         Session(Object controller)throws ReflectiveOperationException{
@@ -152,34 +161,74 @@ final class LiquidCoolingHook {
                         }
                 }finally{validating=false;}
                 report(app,"checking");
-                new Thread(this::probeMaximum,"LS-liquid-proof").start();
+                beginProbe();
             }catch(Throwable unavailable){fail("initialization_failed");}
         }
 
+        void detach(){
+            queue.removeCallbacks(retry);
+            queue.removeCallbacks(verify);
+            FeatureSettings.removeSnapshotListener(listener);
+        }
+
+        void onControllerRestart(){
+            if(owner!=this||failed||!retryExhausted)return;
+            attempts=0;
+            beginProbe();
+        }
+
+        void beginProbe(){
+            if(owner!=this||failed||probing)return;
+            probing=true;
+            retryExhausted=false;
+            attempts++;
+            try{new Thread(this::probeMaximum,"LS-liquid-proof").start();}
+            catch(RuntimeException unavailable){finishProbe(Driver.UNKNOWN,"worker_unavailable",true);}
+        }
+
         void probeMaximum(){
-            String result="proof_unavailable";
             try{
                 Bundle proof=app.getContentResolver().call(Uri.parse("content://ls.augment.com.config"),
-                        "liquid_driver_proof",null,null);
-                if(proof!=null)result=proof.getBoolean("verified")?"verified":
-                        proof.getString("state","proof_unavailable");
-            }catch(RuntimeException ignored){}
-            String status=result;
-            queue.post(()->{
-                if(owner!=this||failed)return;
-                maximum="verified".equals(status);
-                if(!FeatureSettings.addSnapshotListener(app,listener)){fail("listener_missing");return;}
-                ready=true;
-                report(app,maximum?"maximum":"standard_"+status);
-                sync();
-            });
+                        "liquid_driver_proof",LiquidCoolingPolicy.PROFILE_REQUEST,null);
+                if(proof!=null){
+                    String status=proof.getString("state","");
+                    Driver profile=proof.getBoolean("verified")&&"verified".equals(status)
+                            ?LiquidCoolingPolicy.driver(proof.getString("evidence","")):Driver.UNKNOWN;
+                    boolean unavailable=!profile.verified()&&!"unknown_driver".equals(status);
+                    String reason=unavailable&&"verified".equals(status)?"invalid_evidence":
+                            proof.getString("reason","incomplete_reply");
+                    queue.post(()->finishProbe(profile,reason,unavailable));
+                    return;
+                }
+            }catch(RuntimeException ignored){ /* The provider can be unavailable before unlock. */ }
+            queue.post(()->finishProbe(Driver.UNKNOWN,"provider_unavailable",true));
+        }
+
+        void finishProbe(Driver profile,String reason,boolean unavailable){
+            if(owner!=this||failed)return;
+            probing=false;
+            driver=profile;
+            if(!ready&&!FeatureSettings.addSnapshotListener(app,listener)){fail("listener_missing");return;}
+            ready=true;
+            int delay=unavailable&&attempts<=RETRY_MS.length?RETRY_MS[attempts-1]:0;
+            retryPending=delay>0;
+            if(!retryPending)deferMid=false;
+            retryExhausted=unavailable&&delay==0;
+            String status=driver.verified()?"maximum":!unavailable?"standard_unknown_driver":
+                    retryExhausted?"standard_proof_unavailable":"standard_retrying";
+            report(app,status);
+            FeatureSettings.diagnostic(app,LiquidCoolingPolicy.PROOF,
+                    "attempt="+attempts+";status="+status+";reason="+reason+";nextRetryMs="+delay);
+            if(delay>0)queue.postDelayed(retry,delay);
+            sync();
         }
 
         String desired(){
             ConfigSnapshot snapshot=FeatureSettings.verifiedSnapshot(app);
             if(!ready||failed||snapshot==null||!"1".equals(snapshot.get(ConfigSchema.LIQUID_FIXED_ENABLED)))return "";
             String level=snapshot.get(ConfigSchema.LIQUID_FIXED_LEVEL);
-            return level!=null&&level.length()==1?LiquidCoolingPolicy.target(level.charAt(0)-'0',maximum):"";
+            if(deferMid&&"2".equals(level))return "";
+            return level!=null&&level.length()==1?LiquidCoolingPolicy.target(level.charAt(0)-'0',driver):"";
         }
 
         boolean running()throws ReflectiveOperationException{
@@ -226,8 +275,15 @@ final class LiquidCoolingHook {
             try{
                 if(!running())return;
                 String observed=node(LiquidCoolingPolicy.SPEED);
-                if(LiquidCoolingPolicy.matches(applied,observed,maximum)){
+                if(LiquidCoolingPolicy.matches(applied,observed,driver)){
                     FeatureSettings.diagnostic(app,LiquidCoolingPolicy.STATE,"confirmed_speed="+observed);
+                    return;
+                }
+                // A legacy controller can quantize 70 to 68 before the provider is
+                // ready. Restore native control now and recheck after the probe.
+                if(retryPending&&"70".equals(applied)&&"68".equals(observed)){
+                    deferMid=true;
+                    sync();
                     return;
                 }
                 fail("readback_mismatch");
@@ -237,8 +293,7 @@ final class LiquidCoolingHook {
         void fail(String reason){
             if(owner!=this||failed)return;
             failed=true;
-            queue.removeCallbacks(verify);
-            FeatureSettings.removeSnapshotListener(listener);
+            detach();
             // Once disarmed, a single native setter call has the original mapping.
             if(!applied.isEmpty())try{if(running())setter.invoke(controller);}
             catch(Throwable unavailable){reason+="_restore_failed";}

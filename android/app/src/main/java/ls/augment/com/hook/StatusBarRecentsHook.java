@@ -18,9 +18,7 @@ final class StatusBarRecentsHook {
     static int install(AugmentModule module, ClassLoader loader) {
         int installed=0;
         try {
-            Method draw=Class.forName(CLOCK,false,loader).getDeclaredMethod("handleOnDraw",
-                    TextView.class,Canvas.class,TextPaint.class);
-            if(draw.getReturnType()!=boolean.class)throw new NoSuchMethodException("clock draw result");
+            Method draw=clockDraw(Class.forName(CLOCK,false,loader));
             draw.setAccessible(true);
             module.registerFeatureHook(module.prepareFeatureHook(draw,"systemui.recents.custom_clock_draw",true)
                     .intercept(chain->{
@@ -33,6 +31,11 @@ final class StatusBarRecentsHook {
                         return false;
                     }));
             installed++;
+            // Wake and launcher paths can already contain a compiled copy of the OEM draw method.
+            deoptimizeCaller(module,loader,"com.zte.adapt.mifavor.statusbar.ClockAdapt",
+                    "handleOnDraw",boolean.class,TextView.class,Canvas.class,TextPaint.class);
+            deoptimizeCaller(module,loader,"com.android.systemui.statusbar.policy.Clock",
+                    "onDraw",void.class,Canvas.class);
         } catch(Throwable error) {module.logFeatureError("STATUSBAR_RECENTS_CLOCK_UNAVAILABLE",error);}
         try {
             Class<?> owner=Class.forName(COOLING,false,loader);
@@ -59,6 +62,30 @@ final class StatusBarRecentsHook {
         } catch(Throwable error) {module.logFeatureError("STATUSBAR_RECENTS_COOLING_UNAVAILABLE",error);}
         module.logFeatureInfo("STATUSBAR_RECENTS_READY hooks="+installed+" build="+ls.augment.com.BuildConfig.VERSION_CODE);
         return installed;
+    }
+
+    static Method clockDraw(Class<?> owner)throws NoSuchMethodException {
+        for(Class<?> at=owner;at!=null&&at!=Object.class;at=at.getSuperclass()){
+            try{
+                Method method=at.getDeclaredMethod("handleOnDraw",TextView.class,Canvas.class,TextPaint.class);
+                if(method.getReturnType()==boolean.class&&!java.lang.reflect.Modifier.isStatic(method.getModifiers())
+                        &&!java.lang.reflect.Modifier.isAbstract(method.getModifiers()))return method;
+                break;
+            }catch(NoSuchMethodException next){}
+        }
+        throw new NoSuchMethodException(owner.getName()+".handleOnDraw(TextView,Canvas,TextPaint):boolean");
+    }
+
+    private static void deoptimizeCaller(AugmentModule module,ClassLoader loader,String owner,
+                                          String name,Class<?> result,Class<?>... parameters){
+        try{
+            Method method=Class.forName(owner,false,loader).getDeclaredMethod(name,parameters);
+            if(method.getReturnType()!=result||java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                throw new NoSuchMethodException("incompatible signature");
+            module.deoptimize(method);
+        }catch(Throwable unavailable){
+            module.logFeatureInfo("CLOCK_CALLER_UNAVAILABLE "+owner+"."+name+" "+unavailable.getClass().getSimpleName());
+        }
     }
 
     static boolean fromLauncher(StackTraceElement[] stack) {

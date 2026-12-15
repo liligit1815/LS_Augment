@@ -113,6 +113,36 @@ final class StatusBarGridHook {
     }
     static boolean configuredIconLayout(View view){State state=stateFor(view);return state!=null&&state.active&&state.editPolicy.full&&!state.positionOnly();}
     static void invalidateLayout(View view){State state=stateFor(view);if(state!=null)state.layoutDirty=true;}
+    static View clockRoot(TextView clock){
+        for(View at=clock;at!=null;at=at.getParent() instanceof View?(View)at.getParent():null){
+            if(!isBarRoot(at))continue;
+            State state=STATES.get(at);
+            if(state!=null&&state.active&&!state.packingSuspended
+                    &&(state.editPolicy.full||state.editPolicy.owns("clock","visible"))&&!state.showItem("clock"))return null;
+            return at;
+        }
+        return null;
+    }
+    static String clockIssue(TextView clock){
+        State state=stateFor(clock);
+        TextView[] rows=state!=null&&state.active&&!state.packingSuspended&&state.clockAlphaAnchor==clock
+                ?state.clockLines:null;
+        return StatusBarClockPresentation.inspect(clock,rows);
+    }
+    static void recoverClock(TextView clock,boolean first){
+        State state=stateFor(clock);
+        if(state!=null&&state.active){
+            // One fresh trial after a wake, even if the transient native box looked unchanged.
+            if(first&&state.packingSuspended)state.clearRejectedCapacity();
+            state.layoutDirty=true;
+            if(state.clockAlphaAnchor==clock)for(TextView row:state.clockLines)if(row!=null){
+                row.scrollTo(0,0);row.requestLayout();row.invalidate();
+            }
+            state.root.requestLayout();state.root.invalidate();
+        }
+        if(!SystemUiHook.holdsNativeClock(clock))clock.scrollTo(0,0);
+        clock.requestLayout();clock.invalidate();
+    }
     /** A wake snapshot, not a request to reveal content hidden by the OEM. */
     static void reportClockPresentation(TextView clock){
         if(clock.getText().length()==0)HookTelemetry.event("CLOCK","source_empty");
@@ -312,6 +342,7 @@ final class StatusBarGridHook {
         final boolean ownAlpha;
         final boolean zeroOpacity;
         final boolean visibleHierarchy;
+        final Integer iconState;
         final Rect clipBounds;final Rect clipProbe=new Rect();
         final boolean clipToOutline,clipChildren,clipToPadding;
         final String text;final android.graphics.Typeface typeface;final float textSize,letterSpacing;final int textColor;
@@ -333,6 +364,8 @@ final class StatusBarGridHook {
             for(View at=view;at!=null;at=at.getParent() instanceof View?(View)at.getParent():null)
                 if(at.getVisibility()!=View.VISIBLE){visible=false;break;}
             visibleHierarchy=visible;
+            iconState=visible&&parent instanceof ViewGroup&&StatusBarIconLayoutHook.systemContainer((ViewGroup)parent)
+                    ?StatusBarSlotFilter.visibleState(view):null;
             clipBounds=view.getClipBounds(clipProbe)?new Rect(clipProbe):null;
             clipToOutline=view.getClipToOutline();
             clipChildren=view instanceof ViewGroup&&((ViewGroup)view).getClipChildren();
@@ -356,6 +389,8 @@ final class StatusBarGridHook {
             // Every ancestor is also witnessed, so becoming visible repacks with
             // the latest geometry/content before this shortcut is considered again.
             if(!visibleHierarchy)return true;
+            // VPN may change between icon, dot and hidden without changing its Drawable or alpha.
+            if(iconState!=null&&!iconState.equals(StatusBarSlotFilter.visibleState(view)))return false;
             // App/launcher transitions can change RenderNode clipping without a
             // layout request. Repack before drawing to release the new native
             // clip; witnesses are captured after release, so stable frames reuse
@@ -514,11 +549,23 @@ final class StatusBarGridHook {
         }
         /** A native overflow may hide child content. It must not make the same failed grid appear to fit. */
         final class PackingCapacityBlock {
+            // While the OEM is relaying out, animated icon/clock bounds can invalidate
+            // a freshly rejected trial on every pre-draw. Give native content a frame
+            // and coalesce those retries. Explicit configuration changes clear the block.
+            final long retryAfter=SystemClock.uptimeMillis()+250;
+            boolean retryQueued;
             final String inputs=nativeCapacityInputs(trialClockCapacity);final ViewTreeObserver observer=root.getViewTreeObserver();
             String restoredShape;long layoutEpoch;boolean nativePassRequested;
             final ViewTreeObserver.OnGlobalLayoutListener nativeLayout=()->layoutEpoch++;
             PackingCapacityBlock(){observer.addOnGlobalLayoutListener(nativeLayout);}
             boolean matches(){
+                if(nativePassRequested){
+                    long remaining=retryAfter-SystemClock.uptimeMillis();
+                    if(remaining>0){
+                        if(!retryQueued){retryQueued=true;root.postInvalidateDelayed(remaining);}
+                        return true;
+                    }
+                }
                 if(!inputs.equals(nativeCapacityInputs()))return false;
                 if(restoredShape==null){
                     // WRAP_CONTENT may still contain our old allocation until an actual native traversal.
@@ -594,12 +641,12 @@ final class StatusBarGridHook {
         void appendNativeEligibility(View view,StringBuilder out){
             if(capacityOverlay(view))return;
             out.append('|').append(System.identityHashCode(view));
-            if(view.getClass().getSimpleName().equals("StatusIconContainer")){
-                try{out.append(':').append(TargetReflection.field(view,"mIgnoredSlots"));}catch(ReflectiveOperationException ignored){}
+            if(view instanceof ViewGroup&&StatusBarIconLayoutHook.systemContainer((ViewGroup)view)){
+                out.append(':').append(SystemUiAdapter.field(view,"mIgnoredSlots"));
             }
-            if(view.getParent() instanceof View&&((View)view.getParent()).getClass().getSimpleName().equals("StatusIconContainer")){
+            if(view.getParent() instanceof ViewGroup&&StatusBarIconLayoutHook.systemContainer((ViewGroup)view.getParent())){
                 out.append(':').append(view.getVisibility());
-                for(String method:new String[]{"getSlot","isIconVisible","isIconBlocked"})try{out.append(':').append(TargetReflection.call(view,method));}catch(ReflectiveOperationException ignored){}
+                for(String method:new String[]{"getSlot","isIconVisible","isIconBlocked"})try{out.append(':').append(SystemUiAdapter.callIfPresent(view,method));}catch(ReflectiveOperationException ignored){}
             }
             if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++)appendNativeEligibility(((ViewGroup)view).getChildAt(i),out);
         }
@@ -622,12 +669,13 @@ final class StatusBarGridHook {
             if(container==null){resetNativeIconCapacity();if(retryPass){packingCapacityBlock.nativePassRequested=true;root.requestLayout();}return true;}
             if(nativeCapacityContainer!=container){nativeCapacityContainer=container;nativeCapacityOwner=null;}
             boolean owned=ownsSystemIconCapacity(container);
-            if(nativeCapacityOwner!=null&&nativeCapacityOwner==owned&&!retryPass)return true;
+            boolean changed=nativeCapacityOwner==null||nativeCapacityOwner!=owned;
+            if(!changed&&!retryPass)return true;
             nativeCapacityOwner=owned;
             if(retryPass)packingCapacityBlock.nativePassRequested=true;
             // Ownership changes must reach this child's OEM onLayout even if its
             // bounds did not change. Draw after that normal traversal, not before.
-            container.requestLayout();return false;
+            container.requestLayout();return !changed;
         }
         void attach(){if(attached)return;attached=true;resetNativeIconCapacity();
             if(root.getLayoutParams()!=null)nativeHeight=root.getLayoutParams().height;
@@ -985,8 +1033,7 @@ final class StatusBarGridHook {
                 selectiveNative(units,hidden,id,id,parent);return;
             }
             ViewGroup group=(ViewGroup)parent;int index=0;
-            boolean systemContainer=id.equals("system_icons")&&(StatusBarNativeIconHook.supportsCapacity(group)
-                    ||group.getClass().getSimpleName().equals("StatusIconContainer"));
+            boolean systemContainer=id.equals("system_icons")&&StatusBarIconLayoutHook.systemContainer(group);
             for(int i=0;i<group.getChildCount();i++){View child=group.getChildAt(i);
                 if(systemContainer&&!StatusBarIconLayoutHook.eligibleForPlacement(group,child))continue;
                 if(RedMagicSystemUiHook.isCollapsedSignal(child)||StatusBarAssetsHook.hiddenByPolicy(child))continue;
@@ -1033,6 +1080,8 @@ final class StatusBarGridHook {
             restorePlacement();contentBounds.clear();groups.clear();iconHeights.clear();nodeInsets.clear();circleTrial=false;circleNative.clear();
             List<SelectiveUnit> units=new ArrayList<>();List<View> hidden=new ArrayList<>();
             View clock=keyguardClock!=null?keyguardClock:findView(root,"clock","status_bar_clock"),notifications=findClass(root,"NotificationIconContainer"),systems=findClass(root,"StatusIconContainer"),battery=findView(root,"battery","battery_view");
+            // A selective retry must leave native fallback before measuring, just as a full retry does.
+            trialClockCapacity=clockCapacityInput(SystemUiHook.prepareGridClock(clock));
             if(systems==null)systems=findView(root,"statusIcons","status_icons");alphaAnchor=battery!=null?battery:systems;
             float alpha=overlayAlpha(root,alphaAnchor);if(overlay!=null)overlay.setAlpha(alpha);
             selectiveNative(units,hidden,"clock","clock",clock);
@@ -1052,7 +1101,7 @@ final class StatusBarGridHook {
                     // Split an intact system block before reserving the replacement;
                     // unrelated Bluetooth/alarm/etc. remain at their OEM positions.
                     boolean block=units.removeIf(u->u.id.equals("system_icons"));
-                    if(block&&systems instanceof ViewGroup){ViewGroup group=(ViewGroup)systems;for(int i=0;i<group.getChildCount();i++){View child=group.getChildAt(i);if(StatusBarIconLayoutHook.eligible(group,child))selectiveNative(units,hidden,StatusBarIconLayoutHook.semanticId(child),"system_icons",child);}}
+                    if(block&&systems instanceof ViewGroup){ViewGroup group=(ViewGroup)systems;for(int i=0;i<group.getChildCount();i++){View child=group.getChildAt(i);if(StatusBarIconLayoutHook.eligibleForPlacement(group,child))selectiveNative(units,hidden,StatusBarIconLayoutHook.semanticId(child),"system_icons",child);}}
                     StatusBarGridLayout.Box anchor=nativeBox(battery);
                     for(Iterator<SelectiveUnit> it=units.iterator();it.hasNext();){SelectiveUnit u=it.next();if(u.component.equals("battery")||isConnectivity(u.view)){circleNative.add(u.view);it.remove();}}
                     List<StatusBarGridLayout.Node> nodes=new ArrayList<>();Map<String,View> views=new LinkedHashMap<>();addConnectivity(nodes,views,battery);
@@ -1313,7 +1362,7 @@ final class StatusBarGridHook {
                     View child=source.getChildAt(i);
                     if(child.getVisibility()==View.VISIBLE&&!StatusBarAssetsHook.hiddenByPolicy(child)
                             &&!StatusBarAssetsHook.isHidden(child,StatusBarIconLayoutHook.semanticId(child))
-                            &&(!source.getClass().getSimpleName().equals("StatusIconContainer")||StatusBarIconLayoutHook.eligible(source,child))
+                            &&(!StatusBarIconLayoutHook.systemContainer(source)||StatusBarIconLayoutHook.eligibleForPlacement(source,child))
                             &&own(child).alpha>0&&!iconBounds(child).isEmpty())candidates.add(child);
                 }
                 retainedHints=Collections.newSetFromMap(new IdentityHashMap<>());
@@ -1334,8 +1383,8 @@ final class StatusBarGridHook {
                 }
                 // Native hidden icons can retain alpha and drawable bounds after a rebuild.
                 // Match the priority pass's semantic eligibility without affecting vendor containers.
-                if(id.equals("system_icons")&&group.getClass().getSimpleName().equals("StatusIconContainer")
-                        &&!StatusBarIconLayoutHook.eligible(group,child))continue;
+                if(id.equals("system_icons")&&StatusBarIconLayoutHook.systemContainer(group)
+                        &&!StatusBarIconLayoutHook.eligibleForPlacement(group,child))continue;
                 if(child.getHeight()==0||child.getWidth()==0||RedMagicSystemUiHook.isCollapsedSignal(child))continue;
                 Geometry g=own(child);
                 if(retainedHints!=null&&!retainedHints.contains(child)){child.setAlpha(0);g.mark(child);continue;}

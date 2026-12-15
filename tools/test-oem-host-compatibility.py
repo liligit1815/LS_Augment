@@ -34,9 +34,13 @@ import android.content.Context;import android.os.SystemClock;import java.util.*;
 public class FeedbackRegression {
  static int checks;static void check(boolean condition,String why){checks++;if(!condition)throw new AssertionError(why);}
  static Context applicationContext,current;
- static AtomicInteger invalidations=new AtomicInteger();static AtomicBoolean pollingStarted=new AtomicBoolean();
- static final ScheduledExecutorService CONFIG_WORKER=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r);t.setDaemon(true);return t;});
- static Context currentApplication(){return current;}static void requestRefresh(){}
+ static final AtomicInteger invalidations=new AtomicInteger();
+ static final int READ_ALL=7;
+ static Context currentApplication(){return current;}
+ static void requestRead(int sections){
+  check(sections==READ_ALL,"context change did not request initial configuration and runtime state");
+  invalidations.incrementAndGet();
+ }
  static final Map<String,String> startupReadFailures=new HashMap<>();static final Map<String,Long> startupReadFailureTimes=new HashMap<>();
  // METHODS
  static class Legacy {List<?> tasks;public void applyLoadPlan(List<?> tasks){this.tasks=tasks;}}
@@ -58,6 +62,7 @@ public class FeedbackRegression {
   check(invalidations.get()==1,"same valid context repeatedly invalidated verified configuration");
   applicationContext=foreign;current=null;check(remember(foreign)==null,"invalid retained context not discarded");
   current=host;check(remember(null)==host,"later Application did not recover after bindApplication");
+  check(invalidations.get()==2,"recovered Application did not request exactly one new snapshot");
   Context wrapper=new Context(20001,"resource.owner");wrapper.app=host;check(ConfigHostContext.select(null,wrapper)==host,"valid application behind resource wrapper rejected");
   Context mismatch=new Context(10475,"com.zte.recommend");mismatch.op="android";
   check(ConfigHostContext.select(null,mismatch)==null,"op package/UID mismatch admitted");
@@ -92,7 +97,7 @@ def main():
     source = (SRC / 'FeatureSettings.java').read_text(encoding='utf-8')
     code = HARNESS.replace('// METHODS', member(source, 'private static synchronized Context remember(').replace('FeatureSettings::', 'FeedbackRegression::')
                            + '\n' + member(source, 'private static void startupReadFailure('))
-    for stage in ('PROVIDER', 'RUNTIME', 'REMOTE', 'OBSERVER'):
+    for stage in ('PROVIDER', 'RUNTIME', 'REMOTE', 'OBSERVER', 'UNLOCK'):
         assert f'startupReadFailures.remove("CONFIG_{stage}_FAILED")' not in source
     with tempfile.TemporaryDirectory(prefix='duo-feedback-') as temporary:
         work = Path(temporary)

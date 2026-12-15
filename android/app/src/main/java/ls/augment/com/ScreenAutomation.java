@@ -9,10 +9,12 @@ import android.net.Uri;
 final class ScreenAutomation {
     private ScreenAutomation() { }
 
+    // Boot and reset are explicit resynchronization points. Ordinary edits already notify
+    // through AppConfig.save(), including imports and multi-key automation changes.
     static void sync(Context context) {
         removeLegacyNotification(context);
         context.getContentResolver().notifyChange(
-                Uri.parse("content://ls.augment.com.config/config"), null);
+                Uri.parse("content://ls.augment.com.config/config"), null, 0);
     }
 
     static void removeLegacyNotification(Context context) {

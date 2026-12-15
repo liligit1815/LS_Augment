@@ -252,6 +252,13 @@ final class HookTelemetry {
         Bundle extras=new Bundle();
         extras.putLong("telemetryCapture",capture);
         extras.putString("telemetrySession",deliverySession);
+            // The first runtime read can precede registration. Include the current
+            // system route capability in the authenticated receipt as well.
+            Bundle routes = systemReceiptSession() == null ? null : CompetitiveKeyHook.readiness();
+            if (routes != null) {
+                extras.putInt("competitiveRoutes", routes.getInt("competitiveRoutes", -1));
+                extras.putInt("competitiveBuild", routes.getInt("competitiveBuild", 0));
+            }
         if(legacyProvider||requested){
             out.put("diagnosticWriterState",FeatureSettings.diagnosticWriterState()).put("droppedDetailEvents",dropped.get()).put("shoulderDetailed",shoulder).put("aiDetailed",ai)
                 .put("atomicWorkbenchDroppedEvents",workbenchDropped.get())

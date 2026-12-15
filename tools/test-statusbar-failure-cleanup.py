@@ -60,6 +60,7 @@ public final class TestStatusBarFailureCleanup {
   View getParent(){return parent;}
  }
  static class ViewGroup extends View {
+        void postInvalidateDelayed(long millis){}
   static class LayoutParams {static final int WRAP_CONTENT=-2;int width=WRAP_CONTENT;}
   final List<View> children=new ArrayList<>();
   boolean clipChildren=true,clipPadding=true,keyguard;
@@ -81,7 +82,9 @@ public final class TestStatusBarFailureCleanup {
  static class StatusBarBluetoothView extends View {}
  static class StatusBarClipping {void restore(){}}
  static class StatusBarWifiAssetSpacingHook {static int rejects;static void gridRejected(View root){rejects++;}}
- static class Context {}
+ static class Context {int unregisters;void unregisterReceiver(Object r){unregisters++;}}
+    static class SystemClock {static long uptimeMillis(){return 0;}static long elapsedRealtime(){return 0;}}
+    static class HookTelemetry {static void event(String area,String code){}}
  static class Handler {
   final List<Runnable> pending=new ArrayList<>();int clearCalls;
   void removeCallbacksAndMessages(Object token){pending.clear();clearCalls++;}
@@ -123,7 +126,14 @@ public final class TestStatusBarFailureCleanup {
   final Map<String,TextView> metrics=new LinkedHashMap<>();
   final TextView[] clockLines=new TextView[2];
   FrameLayout overlay;TextView keyguardClock;ConnectivityIconView connectivityIcon;View alphaAnchor;
-  Handler worker;HandlerThread thread;long metricsGeneration,lastWitness;boolean active=true,layoutFailed;
+  Object metricsReceiver;
+        final class MetricsTick{
+          final Handler handler=new Handler();final HandlerThread thread=new HandlerThread();
+          // TICK_CLOSE
+        }
+        final List<MetricsTick> metricTicks=new ArrayList<>();
+        void startSampleWorkers(){metricsReceiver=new Object();metricTicks.add(new MetricsTick());metricTicks.add(new MetricsTick());}
+        int epoch=0,tickEpoch=0; long queued=0,metricsGeneration,lastWitness;boolean active=true,layoutFailed;
   Object batteryInk;View batteryInkView;String batteryInkInputs="",trialClockCapacity;boolean circleTrial;final List<View> circleNative=new ArrayList<>();
   PackingCapacityBlock packingCapacityBlock;String capacityInputs="configured",capacityShape="native";boolean nativePending;
   String nativeCapacityInputs(){return capacityInputs;}String nativeCapacityInputs(String trial){return capacityInputs;}
@@ -189,8 +199,8 @@ public final class TestStatusBarFailureCleanup {
   state.clips.put(state.root,new boolean[]{true,true});state.clips.put(nativeRegion,new boolean[]{false,true});
   state.root.setClipChildren(false);state.root.setClipToPadding(false);nativeRegion.setClipToPadding(false);
   state.groups.put("system_icons",List.of(nativeIcon));
-  state.worker=new Handler();Handler oldWorker=state.worker;oldWorker.pending.add(()->{});
-  state.thread=new HandlerThread();HandlerThread oldThread=state.thread;
+  state.startSampleWorkers();Handler oldWorker=state.metricTicks.get(0).handler;oldWorker.pending.add(()->{});
+  HandlerThread oldThread=state.metricTicks.get(0).thread;State.MetricsTick second=state.metricTicks.get(1);
   state.metricsGeneration=7;
   Runnable obsoleteSample=state.pendingSample(Map.of("cpu","obsolete"),state.metricsGeneration);
   state.failLayout(new NullPointerException("unbound icon"));
@@ -198,7 +208,7 @@ public final class TestStatusBarFailureCleanup {
   check(state.overlay==null&&oldOverlay.parent==null&&!state.root.children.contains(oldOverlay),"failed overlay is removed instead of leaving labels at zero");
   check(state.root.children.equals(List.of(nativeClock,nativeIcon)),"only native children remain in the root");
   check(state.metrics.isEmpty()&&Arrays.stream(state.clockLines).allMatch(Objects::isNull),"all custom metric and clock references cleared");
-  check(state.worker==null&&state.thread==null,"background worker and thread detached");
+  check(state.metricTicks.isEmpty()&&state.metricsReceiver==null&&state.context.unregisters==1&&second.handler.clearCalls==1&&second.thread.quitCalls==1,"background worker and thread detached");
   check(oldWorker.pending.isEmpty()&&oldWorker.clearCalls==1,"pending background samples removed");
   check(oldThread.quitCalls==1,"metrics thread shut down");
   check(state.metricsGeneration>7,"old posted results invalidated by a new generation");
@@ -242,7 +252,7 @@ public final class TestStatusBarFailureCleanup {
   state.overlay=new FrameLayout();state.root.addView(state.overlay);
   TextView metric=new TextView();state.overlay.addView(metric);state.metrics.put("cpu",metric);
   state.connectivityIcon=new ConnectivityIconView();state.root.addView(state.connectivityIcon);
-  state.worker=new Handler();state.thread=new HandlerThread();state.metricsGeneration=9;
+  state.startSampleWorkers();state.metricsGeneration=9;
   check(!ownsConnectivityReplacement(battery),"ready data alone cannot claim a replacement without placement");
   List<StatusBarGridLayout.Node> nodes=List.of(new StatusBarGridLayout.Node("clock","LS",0,170,16),new StatusBarGridLayout.Node("battery","RS",1,28,26));
   // Alternate real crowded and roomy measured layouts; no saved preference changes.
@@ -276,7 +286,7 @@ public final class TestStatusBarFailureCleanup {
     }
     check(state.geometry.isEmpty(),"fallback releases transform baselines before the next candidate");
    }
-   check(state.worker!=null&&state.thread!=null&&state.metricsGeneration==9,"transient fallback retains listeners and metrics lifecycle");
+   check(state.metricTicks.size()==2&&state.metricsReceiver!=null&&state.metricsGeneration==9,"transient fallback retains listeners and metrics lifecycle");
   }
   state.suspendPacking("crowded");
   check(StatusBarWifiAssetSpacingHook.rejects>0,"packing fallback revokes imported Wi-Fi cell placement before native restore");
@@ -355,7 +365,7 @@ def main():
     witness_end = source.index('FeatureSettings.diagnostic(context,FeatureSettings.SYSTEMUI_ACTIVE,"1");', witness_start)
     witness_end += len('FeatureSettings.diagnostic(context,FeatureSettings.SYSTEMUI_ACTIVE,"1");')
     success_witness = source[witness_start:witness_end] + '\n}'
-    sample = extract(source, 'main.post(()->{if(!active||metricsGeneration!=generation)return;')
+    sample = extract(source[source.index('void publish(Map<String,String> values,int tickEpoch)'):], 'main.post(()->{')
     sample = sample[sample.index('{'):]
     harness = (HARNESS
                .replace('// DIAGNOSTIC_ERROR', extract((SOURCE.parent / 'FeatureSettings.java').read_text(encoding='utf-8'), 'static void diagnosticError('))
@@ -370,6 +380,7 @@ def main():
                )))
                .replace('// METHODS', methods)
                .replace('// SUCCESS_WITNESS', success_witness)
+                .replace('// TICK_CLOSE', extract(source,'void close(){handler.removeCallbacksAndMessages(null);thread.quitSafely();}'))
                .replace('// SAMPLE_BODY', sample))
     with tempfile.TemporaryDirectory(prefix='lsa-statusbar-failure-') as directory:
         temporary = Path(directory)

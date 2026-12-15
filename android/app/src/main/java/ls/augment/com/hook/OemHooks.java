@@ -16,6 +16,19 @@ final class OemHooks {
     private static boolean publishScheduled;
     private OemHooks() { }
 
+    static Method exactMethod(ClassLoader loader, String owner, String name, boolean isStatic, Class<?>... parameters) {
+        try {
+            for (Class<?> at = Class.forName(owner, false, loader); at != null && at != Object.class; at = at.getSuperclass()) {
+                try {
+                    Method method = at.getDeclaredMethod(name, parameters);
+                    int modifiers = method.getModifiers();
+                    return Modifier.isStatic(modifiers) == isStatic && !Modifier.isAbstract(modifiers) ? method : null;
+                } catch (NoSuchMethodException inherited) { }
+            }
+        } catch (ClassNotFoundException | RuntimeException | LinkageError absent) { }
+        return null;
+    }
+
     static int methods(AugmentModule module, ClassLoader loader, String className, String name,
             Class<?> returnType, int argc, String key, Hooker hooker) {
         return methods(module,loader,className,name,returnType,argc,key,hooker,null);

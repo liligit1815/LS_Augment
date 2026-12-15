@@ -30,29 +30,44 @@ final class StatusBarIconLayoutHook {
     private static Method nativeMargin;
     private StatusBarIconLayoutHook(){}
 
+    // A vendor subclass can inherit these methods. Never hook the generic framework
+    // implementation when the ROM has no matching icon-container override.
+    static Method slotLayoutMethod(Class<?> type,String name){
+        if(!ViewGroup.class.isAssignableFrom(type))return null;
+        Class<?>[] args="onMeasure".equals(name)?new Class<?>[]{int.class,int.class}:new Class<?>[0];
+        Method method=OemHooks.exactMethod(type.getClassLoader(),type.getName(),name,false,args);
+        if(method==null||method.getReturnType()!=void.class||method.isSynthetic()
+                ||method.getDeclaringClass().getName().startsWith("android."))return null;
+        return method;
+    }
+
     // Injected OEM/framework boundary: runtime reflection is required; retain capability validation and the caller's failure path.
     //noinspection PrivateApi
     static int install(AugmentModule module,ClassLoader loader){
         int count=0;
         try{
             Class<?> type=Class.forName(CONTAINER,false,loader);
+            if(!ViewGroup.class.isAssignableFrom(type))throw new NoSuchMethodException(CONTAINER+" requires ViewGroup");
             for(Method method:type.getDeclaredMethods())if(Arrays.asList("getMeasuredWidth","getMeasuredHeight","onLayout").contains(method.getName()))module.deoptimize(method);
             for(String name:new String[]{"onMeasure","calculateIconTranslations"}){
-                Method method=name.equals("onMeasure")?type.getDeclaredMethod(name,int.class,int.class):type.getDeclaredMethod(name);
+                Method method=slotLayoutMethod(type,name);
+                if(method==null){
+                    module.logFeatureInfo("STATUSBAR_ICON_LAYOUT_UNAVAILABLE "+CONTAINER+"."+name+" instance void signature");
+                    continue;
+                }
                 method.setAccessible(true);module.deoptimize(method);
                 module.registerFeatureHook(module.prepareFeatureHook(method,"systemui.icon_layout."+name,false).intercept(chain->{
+                    if(!type.isInstance(chain.getThisObject()))return chain.proceed();
                     ViewGroup parent=(ViewGroup)chain.getThisObject();watch(parent);
-                    Object ignored=field(parent,"mIgnoredSlots");
-                    Object underflow=field(parent,"mNeedsUnderflow");
                     List<String> exclusions=excluded(parent,name.equals("onMeasure"));
-                    if(!exclusions.isEmpty()&&ignored instanceof List){List<Object> temporary=new ArrayList<>((List<?>)ignored);temporary.addAll(exclusions);set(parent,"mIgnoredSlots",temporary);}
-                    boolean fit=!exclusions.isEmpty()&&name.equals("calculateIconTranslations")&&fitsOriginalBounds(parent);
-                    if(fit)set(parent,"mNeedsUnderflow",false);
-                    try{
+                    boolean translating=name.equals("calculateIconTranslations");
+                    StatusBarSlotFilter filter=StatusBarSlotFilter.apply(parent,exclusions);
+                    try(filter){
+                        if(filter.applied()&&translating&&fitsOriginalBounds(parent))filter.clearUnderflow();
                         Object result=chain.proceed();
-                        if(name.equals("calculateIconTranslations"))applyNativeInsets(parent);
+                        if(translating)applyNativeInsets(parent);
                         return result;
-                    }finally{if(!exclusions.isEmpty()&&ignored instanceof List)set(parent,"mIgnoredSlots",ignored);if(fit&&underflow instanceof Boolean)set(parent,"mNeedsUnderflow",underflow);}
+                    }finally{if(filter.failure()!=null)slotFailure(parent,filter.failure());}
                 }));count++;
             }
             for(String name:new String[]{"getViewTotalMeasuredWidth","getViewTotalWidth"}){
@@ -460,10 +475,30 @@ final class StatusBarIconLayoutHook {
         Object ignored=field(parent,"mIgnoredSlots"),slot=invoke(child,"getSlot");
         return !(ignored instanceof Collection&&((Collection<?>)ignored).contains(slot))&&!StatusBarAssetsHook.hiddenByPolicy(child)&&!StatusBarAssetsHook.isHidden(child,semanticId(child));
     }
+    private static final Set<String> SLOT_FAILURES=new HashSet<>();
+    private static void slotFailure(View view,String missing){
+        String message=view.getClass().getName()+":"+missing;
+        if(SLOT_FAILURES.add(message))FeatureSettings.diagnostic(view.getContext(),"ls_augment_statusbar_slot_compat",message);
+    }
+    static boolean systemContainer(ViewGroup parent){
+        if(StatusBarNativeIconHook.supportsCapacity(parent))return true;
+        for(Class<?> type=parent.getClass();type!=null;type=type.getSuperclass())
+            if(type.getSimpleName().equals("StatusIconContainer"))return true;
+        return false;
+    }
+    static boolean nativeHidden(View child){
+        Integer state=StatusBarSlotFilter.visibleState(child);
+        if(state==null){
+            slotFailure(child,"getVisibleState():int/mVisibleState:int unavailable");
+            return false;
+        }
+        // A dot (1) is still painted. Only the OEM hidden state (2) has no content.
+        return Integer.valueOf(2).equals(state);
+    }
     static boolean eligibleForPlacement(ViewGroup parent,View child){
         // After OEM layout the temporary priority exclusions have been restored.
         // A data-visible slot may still have an explicitly hidden presentation.
-        return eligible(parent,child)&&!Integer.valueOf(2).equals(invoke(child,"getVisibleState"));
+        return eligible(parent,child)&&!nativeHidden(child);
     }
     private static void applyNativeInsets(ViewGroup parent){
         if(StatusBarGridHook.ownsIconLayout(parent))return;

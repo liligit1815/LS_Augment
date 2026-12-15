@@ -55,6 +55,10 @@ public class TestGridFrameCache {
  static class MFVBatteryViewLayout extends ViewGroup {public int mBateryLevel=80,mShowMode;public boolean mIsCharing,mTextHollowEffectAvailable;}
  static class SystemUiAdapter {static Object field(Object owner,String name){try{return owner.getClass().getField(name).get(owner);}catch(Exception ignored){return null;}}}
  static class ConnectivityIconView extends View{}
+ static class StatusIconContainer extends ViewGroup {}
+ static class SystemIcon extends View {int state;}
+ static class StatusBarIconLayoutHook {static boolean systemContainer(ViewGroup p){return p instanceof StatusIconContainer;}}
+ static class StatusBarSlotFilter {static Integer visibleState(View v){return v instanceof SystemIcon?((SystemIcon)v).state:null;}}
  static class Geometry{float alpha,lastAlpha;boolean applied=true;Geometry(float value){alpha=lastAlpha=value;}}
  static class HookTelemetry{
   static final List<String> events=new ArrayList<>();
@@ -128,6 +132,12 @@ public class TestGridFrameCache {
   state.active=false;state.restorePlacedClips();state.beforeDraw();
   check(latestClock.equals(clock.getClipBounds())&&area.getClipChildren(),"second lifecycle restores native clipping again");
 
+  StatusIconContainer slots=new StatusIconContainer();SystemIcon vpn=new SystemIcon();slots.add(vpn);
+  FrameWitness shown=new FrameWitness(vpn,true);
+  check(shown.matches(),"stable VPN reuses its slot");vpn.state=2;
+  check(!shown.matches(),"OEM hidden state invalidates a slot with unchanged alpha, bounds and drawable");
+  FrameWitness hidden=new FrameWitness(vpn,false);vpn.state=1;
+  check(!hidden.matches(),"a restored native dot is included on the next pre-draw");
   // Snapshot semantics matter even for a native view the grid does not place.
   View nativeView=new View();Rect shared=new Rect(7,1,83,29);nativeView.setClipBounds(shared);
   FrameWitness snapshot=new FrameWitness(nativeView,false);

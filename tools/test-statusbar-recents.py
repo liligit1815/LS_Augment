@@ -47,11 +47,16 @@ public class AugmentModule {
  class Prepared {Method method;Prepared(Method m){method=m;}Object intercept(Interceptor i){hooks.put(method,i);return this;}}
  final Map<Method,Interceptor> hooks=new HashMap<>();int errors;public int originalCalls;
  Prepared prepareFeatureHook(Method m,String id,boolean replace){return new Prepared(m);}void registerFeatureHook(Object h){}
+ final Set<Method> callers=new HashSet<>();void deoptimize(Method m){callers.add(m);}
  void logFeatureError(String k,Throwable t){errors++;}void logFeatureInfo(String v){}
  public Object invoke(Object owner,String name,Class<?>[] types,Object...args)throws Throwable{
   Method m=owner.getClass().getDeclaredMethod(name,types);Chain c=new Chain(m,owner,args);
   Object value=hooks.get(m).run(c);originalCalls=c.calls;return value;}
 }''',
+'com/zte/adapt/mifavor/statusbar/ClockAdapt.java': '''package com.zte.adapt.mifavor.statusbar;
+public class ClockAdapt {public boolean handleOnDraw(android.widget.TextView v,android.graphics.Canvas c,android.text.TextPaint p){return true;}}''',
+'com/android/systemui/statusbar/policy/Clock.java': '''package com.android.systemui.statusbar.policy;
+public class Clock extends android.widget.TextView {protected void onDraw(android.graphics.Canvas c){}}''',
  'com/zte/feature/statusbar/clock/StatusBarClockFeature.java': '''package com.zte.feature.statusbar.clock;
 import android.widget.TextView;import android.graphics.Canvas;import android.text.TextPaint;
 public class StatusBarClockFeature {public boolean handleOnDraw(TextView v,Canvas c,TextPaint p){c.translates++;return true;}}''',
@@ -67,8 +72,17 @@ import com.zte.feature.statusbar.clock.StatusBarClockFeature;import com.zte.feat
 import com.zte.adapt.mifavor.navbar.LauncherProxyServiceAdapt;
 public class TestRecents {
  static int checks;static void check(boolean ok,String m){checks++;if(!ok)throw new AssertionError(m);}
+ static class DerivedClock extends StatusBarClockFeature{}
+ static class WrongClock {public static boolean handleOnDraw(TextView v,Canvas c,TextPaint p){return true;}}
+ static class WrongResult {public int handleOnDraw(TextView v,Canvas c,TextPaint p){return 0;}}
  public static void main(String[] args)throws Throwable{
   AugmentModule module=new AugmentModule();check(StatusBarRecentsHook.install(module,TestRecents.class.getClassLoader())==2&&module.errors==0,"both exact hooks registered");
+  check(module.callers.size()==2,"invalidate both verified draw callers");
+  check(StatusBarRecentsHook.clockDraw(DerivedClock.class).getDeclaringClass()==StatusBarClockFeature.class,"inherited implementation");
+  for(Class<?> type:new Class<?>[]{WrongClock.class,WrongResult.class,Object.class}){
+   try{StatusBarRecentsHook.clockDraw(type);throw new AssertionError("unsafe draw target");}
+   catch(NoSuchMethodException expected){check(true,"unknown contract stays native");}
+  }
   for(boolean lock:new boolean[]{false,true})for(int flags=0;flags<128;flags++){
    View root=lock?new StatusBarGridHook.Keyguard():new StatusBarGridHook.Phone();
    root.context.master=(flags&1)!=0;root.context.custom=(flags&2)!=0;root.context.position=(flags&4)!=0;

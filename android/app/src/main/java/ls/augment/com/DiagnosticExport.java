@@ -54,6 +54,9 @@ final class DiagnosticExport {
         out.append("\n===== FAN_DRIVER_RUNTIME read-only; attestation is not RPM or device acceptance =====\n");
         try { out.append(FanDriverProbe.describe()).append('\n'); }
         catch(RuntimeException unavailable) { out.append("probe_unavailable=").append(unavailable.getClass().getName()).append('\n'); }
+        out.append("\n===== LIQUID_DRIVER_RUNTIME read-only at export; separate from hook activation and pump speed =====\n");
+        try { out.append(root.isSuccess()?LiquidCoolingProbe.describe():"state=proof_unavailable;reason=root_unavailable").append('\n'); }
+        catch(RuntimeException unavailable) { out.append("probe_unavailable=").append(unavailable.getClass().getName()).append('\n'); }
         source(out,"ASSISTANT_RUNTIME read-only at export; configured component is not successful invocation",
                 RootShell.run(AssistantDiagnosticSnapshot.SCRIPT,null,8,16384),16384);
         source(out,"BACKLIGHT_INTERFACES read-only; capability evidence, not calibration",
@@ -96,7 +99,7 @@ final class DiagnosticExport {
         report.drain(out);
         Map<String,Object> snapshots=new LinkedHashMap<>(context.getSharedPreferences("hook-processes",0).getAll());
         LiveDiagnosticValues.requestForExport();
-        Map<String,String> collected=TelemetryCapture.collect();
+        Map<String,String> collected=TelemetryCapture.collect(() -> RuntimeStateStore.requestEvidence(context, true));
         snapshots.putAll(collected);
         out.append("freshCaptureProcesses=").append(collected.size()).append("; unanswered processes have unknown current counters\n");
         long snapshotsWall=System.currentTimeMillis(),snapshotsElapsed=android.os.SystemClock.elapsedRealtime();

@@ -123,6 +123,7 @@ USER_MANAGER = r'''
 package android.os;
 import android.content.pm.UserInfo;import java.util.*;import java.util.concurrent.*;import java.util.concurrent.atomic.*;import host.Hooks;
 public final class UserManager {
+ public boolean isUserUnlocked(){return true;}
  public static final ConcurrentHashMap<Integer,Long> serials=new ConcurrentHashMap<>();
  public static final AtomicInteger calls=new AtomicInteger(),wrongThread=new AtomicInteger();
  public static volatile boolean unavailable;

@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -44,6 +45,10 @@ final class SuperResolutionRuntimeHook {
     // All accesses belong to the single native worker. The provider also applies CAS.
     private static String ownerRevision;
     private static long providerWaitStarted;
+    private static ScheduledFuture<?> propertyCheck;
+    private static boolean activationRequested;
+    private static String lastState = "", watchedProperties;
+    private static int failedChecks;
 
     private SuperResolutionRuntimeHook() { }
 
@@ -54,8 +59,6 @@ final class SuperResolutionRuntimeHook {
         if (!FeatureSettings.addSnapshotListener(application, SuperResolutionRuntimeHook::request)) return;
         attached = true;
         request();
-        // Recheck ownership after another system component changes a property.
-        WORKER.scheduleWithFixedDelay(SuperResolutionRuntimeHook::request, 10, 10, TimeUnit.SECONDS);
     }
 
     private static LinkedHashMap<String, String> desiredProperties() {
@@ -74,12 +77,49 @@ final class SuperResolutionRuntimeHook {
         if (!QUEUED.compareAndSet(false, true)) return;
         WORKER.execute(() -> {
             long generation = REQUESTS.get();
-            try { reconcile(application); }
+            try {
+                reconcile(application);
+                schedulePropertyCheck();
+            }
             finally {
                 QUEUED.set(false);
                 if (REQUESTS.get() != generation) request();
             }
         });
+    }
+
+    // The disabled/default path needs just the initial journal recovery. With an
+    // active native feature, watch the four vendor values locally: a steady state
+    // must never reopen the provider, republish settings or rewrite the journal.
+    private static void schedulePropertyCheck() {
+        if (propertyCheck != null) propertyCheck.cancel(false);
+        propertyCheck = null;
+        if (!"error".equals(lastState)) failedChecks = 0;
+        if ("waiting_config".equals(lastState) || "waiting_system_server_restart".equals(lastState)
+                || "disabled".equals(lastState) || (!activationRequested && "restored".equals(lastState))) return;
+        boolean recovery = "waiting_provider".equals(lastState) || "restore_pending".equals(lastState)
+                || "error".equals(lastState);
+        // Interrupted native restoration remains recoverable, while a permanently
+        // unsupported environment waits for the next settings event.
+        if ("error".equals(lastState) && ++failedChecks > 12 && ownerRevision == null) return;
+        if (recovery) watchedProperties = null;
+        else if ("applied".equals(lastState) || "external_configuration".equals(lastState)) {
+            // A write by another component immediately after apply must still count as drift.
+            watchedProperties = "1|" + DESIRED.get(ALL_GAME) + "|" + DESIRED.get(MAX_WIDTH) + "|" + DESIRED.get(MAX_HEIGHT);
+        } else watchedProperties = propertyValues();
+        propertyCheck = WORKER.schedule(SuperResolutionRuntimeHook::checkProperties, 10, TimeUnit.SECONDS);
+    }
+
+    private static String propertyValues() {
+        return observed(EXTENSION) + "|" + observed(ALL_GAME) + "|" + observed(MAX_WIDTH) + "|" + observed(MAX_HEIGHT);
+    }
+
+    private static void checkProperties() {
+        if (watchedProperties == null || !watchedProperties.equals(propertyValues())) {
+            request();
+        } else {
+            propertyCheck = WORKER.schedule(SuperResolutionRuntimeHook::checkProperties, 10, TimeUnit.SECONDS);
+        }
     }
 
     private static void reconcile(Context context) {
@@ -91,6 +131,7 @@ final class SuperResolutionRuntimeHook {
             ConfigSnapshot snapshot = FeatureSettings.snapshot(context);
             boolean enabled = ConfigSchema.truthy(snapshot.get(FeatureSettings.GAME_MASTER))
                     && ConfigSchema.truthy(snapshot.get(GameOptions.PLUGINS));
+            activationRequested = enabled;
             String boot = ModuleRuntimeStatus.bootId();
             if (!boot.matches("[a-fA-F0-9-]{36}")) throw new IllegalStateException("boot_identity_unavailable");
             Owner owner;
@@ -381,6 +422,7 @@ final class SuperResolutionRuntimeHook {
     }
 
     private static void publish(Context context, String state, String reason) {
+        lastState = state;
         String details = "state=" + state + "|allgame=" + observed(ALL_GAME)
                 + "|maxw=" + observed(MAX_WIDTH) + "|maxh=" + observed(MAX_HEIGHT);
         FeatureSettings.diagnostic(context, STATE_KEY, details);

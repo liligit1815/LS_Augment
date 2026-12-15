@@ -97,7 +97,7 @@ class HideRecoveryActivity {
  static Intent intent(Object c,boolean configured){Intent i=new Intent();i.configured=configured;return i;}
  static Intent intent(Object c,RootHideManager.Target t){Intent i=new Intent();i.focus=t;return i;}
 }
-class ScreenAutomation {static void sync(Object c){}}
+class ScreenAutomation {static void removeLegacyNotification(Object c){}}
 class AuditLog {static void write(Object c,String action,String detail){}}
 class UserResolution {
  final boolean resolved;final int userId;final String message;
@@ -354,6 +354,7 @@ public final class TestUserUiTransfer {
         ui_class = UI_PREFIX.rsplit("}", 1)[0] + ui_methods + "\n}"
         tests = TEST
     transfer_methods = "\n".join(find_method(transfer, n) for n in ["prepareImport(", "confirmImport(", "importTargets(", "importedSize(", "exportDocument()", "importedNotices(", "importedSettingsConfirmed("])
+    transfer_methods += "\n" + member(transfer, "    static LinkedHashMap<String,String> importSettings(")
     transfer_class = IMPORT_PREFIX.rsplit("}", 1)[0] + transfer_methods + "\n}"
     models = "\n".join(member(manager, "    static final class " + name) for name in ["Target", "UserRecord", "UserDirectory"])
     import xml.etree.ElementTree as ET
@@ -389,6 +390,7 @@ class RootHideManager {
         "android/graphics/BitmapFactory.java": "package android.graphics;public class BitmapFactory {public static class Options{public boolean inJustDecodeBounds;public int outWidth,outHeight;}public static void decodeByteArray(byte[] b,int x,int y,Options o){}}",
     }
     sources.update(APP_DEPENDENCIES)
+    sources.update(_action["island_import_sources"]())
     # The historic media File double is renamed to avoid shadowing java.io.File in real Prefs.
     sources["android/graphics/drawable/ColorDrawable.java"] = "package android.graphics.drawable;public class ColorDrawable{public ColorDrawable(int color){}}"
     sources["android/text/TextUtils.java"] = "package android.text;public class TextUtils{public enum TruncateAt{MIDDLE}}"

@@ -57,8 +57,6 @@ public class SharedPreferences {
 }''',
     'android/content/ClipData.java': 'package android.content;public class ClipData {public static ClipData newPlainText(String label,String text){return new ClipData();}}',
     'android/R.java': 'package android;public class R {public static class attr {public static final int textColorPrimary=1,colorControlHighlight=2;}}',
-    'android/graphics/Canvas.java': 'package android.graphics;public class Canvas {public void drawRoundRect(RectF r,float a,float b,Paint p){}public int save(){return 0;}public void restoreToCount(int n){}public void translate(float x,float y){}public void scale(float x,float y){}}',
-    'android/graphics/Paint.java': 'package android.graphics;public class Paint {public float size=12;public static final int ANTI_ALIAS_FLAG=1;public Paint(){}public Paint(int flags){}public void setColor(int v){}public float measureText(String text,int start,int end){return (end-start)*size*.5f;}}',
     'ls/augment/com/ConfigSnapshot.java':'package ls.augment.com;public class ConfigSnapshot {public final long revision;public ConfigSnapshot(long r){revision=r;}}',
     'ls/augment/com/BuildConfig.java':'package ls.augment.com;public final class BuildConfig {public static final int VERSION_CODE=20542;}',
     'ls/augment/com/hook/LauncherResetHook.java':'package ls.augment.com.hook;class LauncherResetHook {static void attach(android.content.Context c){}}',
@@ -179,12 +177,15 @@ public class TestLauncherPagesLifecycle {
 }''',
 })
 
+# Keep the inherited drawing API used by TextView and ContrastCanvas.
+append_members('android/graphics/Canvas.java', 'public void drawRoundRect(RectF r,float a,float b,Paint p){}public void scale(float x,float y){}')
+append_members('android/graphics/Paint.java', 'public static final int ANTI_ALIAS_FLAG=1;public Paint(){}public Paint(int flags){}')
 append_members('android/content/Context.java', '''
 public static final int MODE_PRIVATE=0;public final java.util.Map<String,SharedPreferences> preferences=new java.util.HashMap<>();public SharedPreferences getSharedPreferences(String name,int mode){return preferences.computeIfAbsent(name,k->new SharedPreferences());}public Theme getTheme(){return new Theme();}public static class Theme {public boolean resolveAttribute(int a,android.util.TypedValue value,boolean refs){value.data=0x22888888;return true;}}
 ''')
 append_members('android/view/View.java', '''
 public interface OnClickListener {void onClick(View view);}public interface OnLongClickListener {boolean onLongClick(View view);}public interface OnDragListener {boolean onDrag(View view,DragEvent event);}public static class DragShadowBuilder {public DragShadowBuilder(View view){}}
-public void setOnClickListener(OnClickListener l){}public void setOnLongClickListener(OnLongClickListener l){}public void setOnDragListener(OnDragListener l){}public void setMinHeight(int n){}public void setPadding(int l,int t,int r,int b){}public void setContentDescription(CharSequence s){}public void setEnabled(boolean value){}public int getTop(){return 0;}public boolean startDragAndDrop(android.content.ClipData d,DragShadowBuilder shadow,Object local,int flags){return true;}public void requestLayout(){}public void invalidate(){}protected void onDraw(android.graphics.Canvas canvas){}public void draw(android.graphics.Canvas canvas){}
+public void setOnClickListener(OnClickListener l){}public void setOnLongClickListener(OnLongClickListener l){}public void setOnDragListener(OnDragListener l){}public void setMinHeight(int n){}public void setPadding(int l,int t,int r,int b){}public void setContentDescription(CharSequence s){}public void setEnabled(boolean value){}public int getTop(){return 0;}public boolean startDragAndDrop(android.content.ClipData d,DragShadowBuilder shadow,Object local,int flags){return true;}public void requestLayout(){}protected void onDraw(android.graphics.Canvas canvas){}public void draw(android.graphics.Canvas canvas){}
 ''')
 append_members('android/widget/TextView.java', 'public void setTextSize(float v){size=v;}public float getTextSize(){return size;}')
 SOURCES['android/view/Gravity.java'] = SOURCES['android/view/Gravity.java'].replace('END=8388613', 'CENTER=17,END=8388613')

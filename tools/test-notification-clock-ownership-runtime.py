@@ -44,6 +44,10 @@ files.update({
 files["android/content/res/Configuration.java"] = files["android/content/res/Configuration.java"].replace(
     "public int orientation", "public android.os.LocaleList getLocales(){return new android.os.LocaleList();}public int orientation"
 )
+files.setdefault("android/view/Display.java","package android.view; public class Display{public static final int STATE_ON=2,STATE_VR=5,STATE_UNKNOWN=0;public int getState(){return STATE_ON;}}")
+for method, body in [('getDisplay()', 'public android.view.Display getDisplay(){return null;}'), ('getAlpha()', 'public float getAlpha(){return 1f;}')]:
+    if method not in files["android/view/View.java"]:
+        files["android/view/View.java"]=files["android/view/View.java"].replace("public void invalidate(){}",body+"public void invalidate(){}")
 files["android/view/View.java"] = files["android/view/View.java"].replace(
     "public void invalidate(){}", """public interface OnClickListener {void onClick(View v);}public int layouts;public void requestLayout(){layouts++;}public boolean post(Runnable r){r.run();return true;}public boolean postDelayed(Runnable r,long delay){return true;}public void removeCallbacks(Runnable r){}public boolean hasOnClickListeners(){return click!=null;}public void setOnClickListener(OnClickListener l){click=l==null?null:()->l.onClick(this);}public void setClickable(boolean value){clickable=value;}public void setContentDescription(CharSequence s){}public void invalidate(){}"""
 )
@@ -101,7 +105,7 @@ with tempfile.TemporaryDirectory(prefix="lsa-clock-ownership-") as folder:
     work=Path(folder);paths=[]
     for name,code in files.items():
         path=work/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(code,encoding="utf-8");paths.append(path)
-    paths += [SRC/name for name in ["HeaderClockGeometry.java","HeaderClockLayout.java","EnhancementOption.java","NotificationAppearanceOptions.java","NotificationLayoutPolicy.java","CarrierTextOptions.java","SystemUiPolicy.java","hook/SystemUiAdapter.java","hook/NotificationAppearanceHook.java","hook/NotificationViewportInset.java","hook/ControlCenterHeaderHook.java"]]
+    paths += [SRC/name for name in ["HeaderClockGeometry.java","HeaderClockLayout.java","EnhancementOption.java","NotificationAppearanceOptions.java","NotificationLayoutPolicy.java","CarrierTextOptions.java","SystemUiPolicy.java","hook/SystemUiAdapter.java","hook/NotificationAppearanceHook.java","hook/NotificationViewportInset.java","hook/VisibleUiRefresh.java","hook/ControlCenterHeaderHook.java"]]
     subprocess.run([str(java/"javac.exe"),"-encoding","UTF-8","--release","17","-d",folder,*map(str,paths)],check=True)
     for arguments in ([],["header-first"]):
         subprocess.run([str(java/"java.exe"),"-cp",folder,"ls.augment.com.hook.TestNotificationAppearance",*arguments],check=True,timeout=10)

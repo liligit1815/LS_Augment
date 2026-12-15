@@ -302,7 +302,7 @@ public final class ConfigTransferActivity extends Activity {
                     reviewReport("导入部分未确认","设置、资源或独立应用隐藏名单可能已部分提交，普通配置读回尚未确认。应用列表偏好尚未写入；未自动重试或回滚，请重新读取后核对。");
                     return;
                 }
-                ScreenAutomation.sync(this);AuditLog.write(this,"CONFIG_IMPORT","settings="+updates.size()+" runtime_synced="+synced);
+                ScreenAutomation.removeLegacyNotification(this);AuditLog.write(this,"CONFIG_IMPORT","settings="+updates.size()+" runtime_synced="+synced);
                 getSharedPreferences("native_value_overrides",0).edit().clear().commit();
                 getSharedPreferences("native_launcher_drafts",0).edit().clear().commit();
                 if(apps.included()){

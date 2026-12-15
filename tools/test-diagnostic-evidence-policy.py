@@ -183,7 +183,7 @@ public final class TestFeatureDiagnosticAdapters {
         String get(String key) { return values.get(key); }
     }
     static class FeatureSettings {
-        static final String PROVIDER="provider";static final long CACHE_MS=PRODUCTION_CACHE_MS;
+        static final String PROVIDER="provider";
         static final Object DIAGNOSTIC_QUEUE_LOCK=new Object();
         static final Map<String,PendingDiagnostic> DIAGNOSTICS=new ConcurrentHashMap<>();
         static final Map<String,String> DIAGNOSTIC_VALUES=new ConcurrentHashMap<>();
@@ -192,7 +192,7 @@ public final class TestFeatureDiagnosticAdapters {
         static String startupWriteFailureState="",diagnosticLastFailureType="",diagnosticLastFailureReason="",diagnosticLastFailureKey="",diagnosticLastDropReason="",diagnosticLastDropKey="";
         static volatile String diagnosticProcessName="";
         static volatile boolean verifiedSnapshot;
-        static long cachedAt;static Snapshot cachedSnapshot=new Snapshot();
+        static Snapshot cachedSnapshot=new Snapshot();
         static int refreshes,ownerLookups;static Context remembered;
         static void requestRefresh() { refreshes++; }
         static boolean enabled(Context context,String key) { remembered=context;return ConfigSchema.truthy(cachedSnapshot.get(key)); }
@@ -260,14 +260,14 @@ public final class TestFeatureDiagnosticAdapters {
         yes("native".equals(module.callback.intercept(cold))&&cold.nativeCalls==1,"cold startup preserves native value");
         yes(FeatureSettings.ownerLookups==1&&FeatureSettings.remembered==owner,"cold startup still binds owner context");
         for(boolean enabled:new boolean[]{false,true,false,true}) {
-            FeatureSettings.verifiedSnapshot=true;FeatureSettings.cachedAt=SystemClock.now-FeatureSettings.CACHE_MS;
+            FeatureSettings.verifiedSnapshot=true;SystemClock.now+=28_800_000L;
             FeatureSettings.cachedSnapshot.values.put("feature",enabled?"1":"0");
             FeatureSettings.ownerLookups=FeatureSettings.refreshes=body[0]=0;
             Chain chain=new Chain(owner,!enabled);Object result=module.callback.intercept(chain);
             yes((enabled?"changed":"native").equals(result),"live cached adapter gate: "+enabled);
             yes(enabled?body[0]==1&&FeatureSettings.ownerLookups==1:body[0]==0&&FeatureSettings.ownerLookups==0,
                     "disabled fast path avoids reflection: "+enabled);
-            yes(FeatureSettings.refreshes==1,"expired verified cache requests async replacement: "+enabled);
+            yes(FeatureSettings.refreshes==0,"verified adapter does not poll the provider: "+enabled);
         }
         AugmentModule ungated=new AugmentModule();
         OemHooks.methods(ungated,TestFeatureDiagnosticAdapters.class.getClassLoader(),Target.class.getName(),"call",
@@ -293,9 +293,7 @@ def feature_harness():
     oem_members = member(oem, signature) + "\n" + member(oem, core) + "\n" + member(oem, "static Context context(Object owner,List<Object> args)")
     module = (JAVA / "hook/AugmentModule.java").read_text(encoding="utf-8")
     assert "FeatureSettings.rememberDiagnosticProcess(processName);" in member(module, "protected void onModuleLoadedAfterEarly"), "module load must publish real process"
-    cache_ms = re.search(r"private static final long CACHE_MS\s*=\s*([^;]+);", settings).group(1)
-    return (FEATURE_HARNESS.replace("// PRODUCTION_SETTINGS", settings_members).replace("// PRODUCTION_OEM", oem_members)
-            .replace("PRODUCTION_CACHE_MS", cache_ms))
+    return FEATURE_HARNESS.replace("// PRODUCTION_SETTINGS", settings_members).replace("// PRODUCTION_OEM", oem_members)
 
 HARNESS = r'''
 import ls.augment.com.DiagnosticEvidencePolicy;

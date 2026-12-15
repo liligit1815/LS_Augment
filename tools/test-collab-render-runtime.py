@@ -10,11 +10,14 @@ options=parser.parse_args()
 if options.gold_source:
  files['ls/augment/com/hook/GoldFingerprintHook.java']=options.gold_source.read_text(encoding='utf8')
 files['android/content/Context.java']='''package android.content;public class Context {
+public Context createPackageContext(String p,int flags){throw new IllegalArgumentException();}
  public final android.content.res.Resources resources=new android.content.res.Resources();
  public ClassLoader getClassLoader(){return getClass().getClassLoader();}public String getPackageName(){return "com.fingerprint.sensorservice";}
  public android.content.res.Resources getResources(){return resources;}}
 '''
 files['android/content/res/Resources.java']='''package android.content.res;public class Resources {
+public XmlResourceParser getXml(int id){throw new IllegalArgumentException();}
+public String getResourceTypeName(int id){return "drawable";}
  public String getString(int id){return "native";}public CharSequence getText(int id){return "native";}public int id=99;public int getIdentifier(String n,String t,String p){return id;}}
 '''
 s=files['ls/augment/com/hook/AugmentModule.java']

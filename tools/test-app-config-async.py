@@ -12,6 +12,8 @@ app = (SRC / 'AppConfig.java').read_text(encoding='utf-8')
 save = app.split('    private SaveResult save(', 1)[1].split('    synchronized RootShell.Result mirrorAll()', 1)[0]
 assert 'FrameworkConfigSync.publish(' not in save
 assert 'FrameworkConfigSync.request();' in save and 'FrameworkConfigSync.isPublished(runtime)' in save
+sync_source = (SRC / 'FrameworkConfigSync.java').read_text(encoding='utf-8')
+assert 'scheduleWithFixedDelay' not in sync_source and 'scheduleAtFixedRate' not in sync_source
 initialize = app.split('synchronized RootShell.Result initializeRuntimeMirrorsIfNeeded()', 1)[1].split('synchronized RootShell.Result cleanupLegacy', 1)[0]
 assert 'mirrorAll(' not in initialize and 'FrameworkConfigSync.publish(' not in initialize
 
@@ -79,19 +81,19 @@ long PROP_CAP_REMOTE=1;long getFrameworkProperties();android.content.SharedPrefe
 ''',
     'ls/augment/com/ModuleScopeService.java': '''package ls.augment.com;final class ModuleScopeService {
 static volatile io.github.libxposed.service.XposedService current;static io.github.libxposed.service.XposedService service(){return current;}
-static void addListener(Runnable listener){} }
+static Runnable changed;static void addListener(Runnable listener){changed=listener;} }
 ''',
 })
 fault_source = (ROOT / 'tools/TestRuntimeStores.java').read_text(encoding='utf-8')
 fault_classes = '    static final class FakeContext' + fault_source.split('    static final class FakeContext', 1)[1].rsplit('\n}', 1)[0]
-fault_classes = fault_classes.replace('int failNext, commits;', '''int failNext, commits;boolean blocked;
+fault_classes = fault_classes.replace('int failNext, commits;', '''int failNext;volatile int commits;volatile Set<String> lastKeys=Set.of();boolean blocked;
         final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);''')
 fault_classes = fault_classes.replace('                    commits++;', '''
                     if(blocked){
                         check(Thread.currentThread().getName().equals("LSA-FrameworkConfig"),"remote commit ran on local save caller");
                         entered.countDown();try{release.await();}catch(InterruptedException error){throw new AssertionError(error);}
                     }
-                    commits++;''')
+                    lastKeys=Set.copyOf(pending.keySet());commits++;''')
 sources['ls/augment/com/TestAppConfigAsync.java'] = r'''package ls.augment.com;
 import android.content.*;import java.util.*;import java.util.concurrent.*;import java.util.concurrent.locks.ReentrantLock;
 public final class TestAppConfigAsync {
@@ -107,11 +109,22 @@ public final class TestAppConfigAsync {
   FakeContext context=new FakeContext();AppConfig config=new AppConfig(context);
   ConfigSnapshot cached=config.configSnapshot();
   for(int i=0;i<10000;i++)check(new AppConfig(context).configSnapshot()==cached,"unchanged preferences rebuild the snapshot");
+        FakePreferences local=context.prefs(AppConfig.PREFS);
+        int beforeCommits=local.commits,beforeNotices=context.resolver.notifications;
+        check(config.save(Map.of("flag","0")).success&&config.save(Map.of()).success,"same value and empty update accepted");
+        check(beforeCommits==local.commits&&beforeNotices==context.resolver.notifications&&config.configSnapshot()==cached,"unchanged edit must not write or invalidate");
+        local.failNext=1;
+        check(!config.save(Map.of("flag","1")).success&&local.memory.get("flag").equals("1"),"simulate optimistic failure");
+        check(config.save(Map.of("flag","0")).success&&local.commits==beforeCommits+2&&local.memory.get("flag").equals("0"),"repair failed optimistic value on same confirmed edit");
+        cached=config.configSnapshot();
   context.prefs(AppConfig.PREFS).failNext=1;
   check(!config.save(Map.of("flag","1")).success&&config.configSnapshot()==cached,"failed commit invalidated confirmed cache");
   check(config.save(Map.of("flag","1")).success&&config.configSnapshot()!=cached,"successful write must invalidate shared cache");
   cached=config.configSnapshot();
   check(config.resetToDefaults().success&&config.configSnapshot()!=cached,"reset must invalidate cached authorization");
+        beforeCommits=local.commits;
+        new AppConfig(context);
+        check(local.commits==beforeCommits,"no extra migration writes after reset");
   testFreeformPages(context,config);
   String dual="ls_augment_rm_signal_dual",hide="ls_augment_rm_hide_mobile_type";
   check(config.save(Map.of(dual,"1")).success&&!config.getBoolean(hide),"enabling dual signal must preserve visible network types");
@@ -153,6 +166,7 @@ public final class TestAppConfigAsync {
   ReentrantLock actionQueue=new ReentrantLock();ExecutorService caller=Executors.newSingleThreadExecutor();
   long started=System.nanoTime();
   try {
+            beforeCommits=local.commits;beforeNotices=context.resolver.notifications;
    AppConfig.SaveResult first=caller.submit(()->{actionQueue.lock();try{return config.save(Map.of("flag","1"));}finally{actionQueue.unlock();}}).get(500,TimeUnit.MILLISECONDS);
    long revision=config.configSnapshot().revision;
    AppConfig.SaveResult second=caller.submit(()->{actionQueue.lock();try{return config.save(Map.of("flag","2"));}finally{actionQueue.unlock();}}).get(500,TimeUnit.MILLISECONDS);
@@ -160,19 +174,59 @@ public final class TestAppConfigAsync {
    check(config.get("flag").equals("2")&&context.prefs(AppConfig.PREFS).disk.get("flag").equals("2"),"second local save durable while remote blocked");
    check(config.configSnapshot().revision>revision,"consecutive saves advance local revision");
    check(caller.submit(config::initializeRuntimeMirrorsIfNeeded).get(500,TimeUnit.MILLISECONDS).isSuccess(),"root probe initialization must only enqueue sync");
-   check(context.resolver.notifications>=2,"both saves notify private Provider readers");
+            check(local.commits==beforeCommits+2&&context.resolver.notifications==beforeNotices+2,"exactly one write and notification per save");
    check(remote.release.getCount()==1&&!actionQueue.isLocked(),"saves completed before framework recovered and released action queue");
    long elapsed=(System.nanoTime()-started)/1_000_000;
    remote.blocked=false;remote.release.countDown();
    long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
    while(!FrameworkConfigSync.isPublished(config.configSnapshot())){
     if(System.nanoTime()>end)throw new AssertionError("latest snapshot did not sync after recovery");
-    FrameworkConfigSync.request();Thread.sleep(5);
+    Thread.sleep(5);
    }
    check(remote.disk.get(RemoteConfig.SNAPSHOT).equals(config.configSnapshot().serialize()),"recovery publishes latest complete snapshot");
+            check(remote.commits==2&&remote.lastKeys.equals(Set.of(RemoteConfig.SNAPSHOT)),"coalesced saves must not rewrite runtime state");
+            beforeCommits=local.commits;beforeNotices=context.resolver.notifications;
+            ConfigSnapshot current=config.configSnapshot();
+            for(int i=0;i<500;i++)check(config.save(Map.of("flag","2")).success,"duplicate save");
+            check(current==config.configSnapshot()&&beforeCommits==local.commits&&beforeNotices==context.resolver.notifications,"duplicate writes/notifications");
+            check(config.save(Map.of("flag","3",dual,"1",hide,"1")).success,"multi-setting transaction");
+            awaitSync(config);
+            check(remote.commits==3&&beforeCommits+1==local.commits&&beforeNotices+1==context.resolver.notifications,"one commit per multi-key transaction");
+            check(RuntimeStateStore.publishHidden(context,"changed","HIDDEN").isSuccess(),"runtime update");
+            drainQueue();
+            check(remote.commits==4&&!remote.lastKeys.contains(RemoteConfig.SNAPSHOT)&&remote.disk.get(RemoteConfig.HIDDEN).equals("changed"),"runtime change must not rewrite configuration");
+            check(RuntimeStateStore.clearForReset(context),"runtime clear");
+            drainQueue();
+            check(remote.commits==5&&context.resolver.notifications==beforeNotices+3,"runtime reset must notify");
+            remote.failNext=1;
+            check(config.save(Map.of("flag","4")).success,"save during failed mirror");
+            awaitSync(config);
+            check(remote.commits==7&&remote.disk.get(RemoteConfig.SNAPSHOT).equals(config.configSnapshot().serialize()),"retry failed optimistic remote commit after failure");
+            ModuleScopeService.current=null;ModuleScopeService.changed.run();drainQueue();
+            ModuleScopeService.current=new io.github.libxposed.service.XposedService(){
+                public long getFrameworkProperties(){return PROP_CAP_REMOTE;}
+                public SharedPreferences getRemotePreferences(String group){return remote;}
+            };
+            ModuleScopeService.changed.run();awaitSync(config);
+            check(remote.commits==7,"reconnect must compare confirmed boot copy before writing");
+            System.out.println("PASS event configuration: one commit per multi-key save, 500 duplicates = 0 writes/notifications, partial mirror, reset, optimistic failure and reconnect");
    System.out.println("Actual AppConfig + FrameworkConfigSync: two durable saves and root initialization completed in "+elapsed+"ms while remote commit blocked; queue released and latest snapshot published after recovery");
   } finally {remote.blocked=false;remote.release.countDown();caller.shutdownNow();}
  }
+    static void awaitSync(AppConfig config)throws Exception {
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while(!FrameworkConfigSync.isPublished(config.configSnapshot())){
+            if(System.nanoTime()>end)throw new AssertionError("no event-driven mirror recovery");
+            Thread.sleep(5);
+        }
+        drainQueue();
+    }
+    static void drainQueue()throws Exception {
+        var field=FrameworkConfigSync.class.getDeclaredField("WORKER");field.setAccessible(true);
+        var executor=(ScheduledExecutorService)field.get(null);
+        executor.submit(()->{}).get(2,TimeUnit.SECONDS);
+        executor.submit(()->{}).get(2,TimeUnit.SECONDS);
+    }
  static void testFreeformPages(FakeContext context,AppConfig first)throws Exception {
   AppConfig second=new AppConfig(context);
   String gate=ConfigSchema.FREEFORM_ENABLED,all=ConfigSchema.FREEFORM_ALL_APPS,
