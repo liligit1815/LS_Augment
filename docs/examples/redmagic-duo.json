@@ -3,15 +3,15 @@
   "appId": "redmagic-duo",
   "packageName": "ls.augment.com",
   "release": {
-    "versionCode": 20963,
-    "versionName": "2.0.0-alpha1-test20963",
+    "versionCode": 20965,
+    "versionName": "2.0.0-alpha1-test20965",
     "minSdk": 35,
-    "publishedAt": "2026-12-15T15:09:53Z",
-    "notes": "- 修复部分机型不显示液冷极限档的问题，驱动核验暂时失败时自动重试。\n- 补齐部分系统缺失的联名指纹样式，优化联名主题匹配。\n- 修复开启 VPN 后状态栏图标间距异常的问题，减少下拉通知栏时的卡顿。\n- 修复熄屏指纹解锁后状态栏时钟偶尔空白的问题。\n- 优化配置同步，减少待机时的后台刷新和重复读写。\n- 更新后请重启手机。",
+    "publishedAt": "2026-12-17T10:03:59Z",
+    "notes": "- 修复部分系统开启破坏神模式时仍弹出确认框的问题。\n- 修复部分版本中性能监测自定义项目和长按固定位置失效的问题。\n- 新增取消进入节能模式提示的开关，可与觉醒模式提示分开设置。\n- 电池页新增剩余电荷、计量电量、充电状态、电压、电流和温度，并提示异常读数。\n- 刷新率管理新增 185 Hz 和 200 Hz 档位，按设备和系统支持情况显示。\n- 更新后请重启手机。",
     "apk": {
-      "url": "https://github.com/liligit1815/lispacerelease/releases/download/redmagic-duo-v20963/redmagic-duo-20963.apk",
-      "size": 17201484,
-      "sha256": "60d68fccdc8a0d787599933d5ff9200cf66899e16e37f7818e7e978579be63dc",
+      "url": "https://github.com/liligit1815/lispacerelease/releases/download/redmagic-duo-v20965/redmagic-duo-20965.apk",
+      "size": 17215092,
+      "sha256": "fa7c7a8fea66eaea33058a6eb2810653e332b470924d28ba41c3f66df06a539d",
       "certificateSha256": "4e5c23c41de3d7d56f120309e9fe8dab7d53483c50ef18a176e00558abf7b8cb"
     }
   }
