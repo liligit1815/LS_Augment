@@ -3,8 +3,6 @@
     xmlns:tools="http://schemas.android.com/tools">
     <permission android:name="ls.augment.com.STEP_CONTROL" android:protectionLevel="signature" />
     <uses-permission android:name="ls.augment.com.STEP_CONTROL" />
-    <permission android:name="ls.augment.com.CHARGE_CONTROL" android:protectionLevel="signature" />
-    <uses-permission android:name="ls.augment.com.CHARGE_CONTROL" />
     <!-- Required by hide management, DoubleApp expansion and shoulder app discovery. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"

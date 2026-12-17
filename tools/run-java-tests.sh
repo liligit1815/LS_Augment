@@ -179,7 +179,6 @@ javac -encoding UTF-8 -source 17 -target 17 -d "$TMP" \
   "$ROOT/android/app/src/main/java/ls/augment/com/StatusBarSheetLayout.java" \
   "$ROOT/tools/TestStatusBarSheet.java" \
   "$ROOT/android/app/src/main/java/ls/augment/com/AudioGainPolicy.java" \
-  "$ROOT/android/app/src/main/java/ls/augment/com/BatteryLifePolicy.java" \
   "$ROOT/android/app/src/main/java/ls/augment/com/StepPlan.java" \
   "$ROOT/android/app/src/main/java/ls/augment/com/StepMath.java" \
   "$ROOT/android/app/src/main/java/ls/augment/com/StepDailyLimit.java" \
@@ -262,7 +261,6 @@ javac -encoding UTF-8 -source 17 -target 17 -d "$TMP" \
   "$ROOT/tools/TestScreenAutomationPolicy.java" \
   "$ROOT/tools/TestRapidFireNativeLayout.java" \
   "$ROOT/tools/TestAudioGainPolicy.java" \
-  "$ROOT/tools/TestBatteryLifePolicy.java" \
   "$ROOT/android/app/src/main/java/ls/augment/com/BoundedLog.java" \
   "$ROOT/android/app/src/main/java/ls/augment/com/LogRepeatPolicy.java" \
   "$ROOT/tools/TestStatusBarHeight.java" \
@@ -353,7 +351,6 @@ java -cp "$TMP" ls.augment.com.hook.TestAiTemplateMatcher
 java -cp "$TMP" ls.augment.com.TestScreenAutomationPolicy
 java -cp "$TMP" ls.augment.com.TestRapidFireNativeLayout
 java -cp "$TMP" ls.augment.com.TestAudioGainPolicy
-java -cp "$TMP" ls.augment.com.TestBatteryLifePolicy
 java -cp "$TMP" TestStepPlan
 java -cp "$TMP" ls.augment.com.TestStepDailyLimit
 java -cp "$TMP" ls.augment.com.TestStepRecordSelection

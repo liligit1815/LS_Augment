@@ -77,12 +77,12 @@ def main():
  sources=[]
  for name,source in PORTS.items():
   p=BASE/'ports'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(source,encoding='utf-8');sources.append(p)
- production=['EnhancementOption','GameOptions','ShoulderQuickSwitchPolicy','GamePerformanceMonitorConfig','BypassChargingOptions','BypassSettingsLease','ChargeProtection','hook/ChargeProtectionHook','hook/NativeChargeProtection','hook/HookCompatibility','hook/BypassChargingHook','hook/BypassNotificationHook','hook/BypassNativeRangeHook','hook/BypassPromptHook','hook/AwakeningPromptHook','hook/CleanupIconImage','hook/CleanupCapsule']
+ production=['EnhancementOption','GameOptions','ShoulderQuickSwitchPolicy','GamePerformanceMonitorConfig','BypassChargingOptions','BypassSettingsLease','hook/HookCompatibility','hook/BypassChargingHook','hook/BypassNotificationHook','hook/BypassNativeRangeHook','hook/BypassPromptHook','hook/AwakeningPromptHook','hook/CleanupIconImage','hook/CleanupCapsule']
  sources += [ROOT/'android/app/src/main/java/ls/augment/com'/f'{name}.java' for name in production]
- sources += [ROOT/'tools/tests/BypassAwakeningAndroidTest.java',ROOT/'tools/tests/ChargeProtectionAndroidTest.java']
+ sources += [ROOT/'tools/tests/BypassAwakeningAndroidTest.java']
  jars=list(DEPS.glob('*.jar'))
  cp=os.pathsep.join(map(str,[ROOT/'audit-output/android-sdk/platforms/android-36/android.jar',*jars]))
  subprocess.run([str(JAVA/'javac.exe'),'-J-Duser.language=en','-encoding','UTF-8','-cp',cp,'-d',str(classes),*map(str,sources)],check=True)
  cp=os.pathsep.join(map(str,[classes,*jars]))
- return subprocess.run([str(JAVA/'java.exe'),'-Dfile.encoding=UTF-8','-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2','-Dduo.evidence='+str(BASE),'-cp',cp,'org.junit.runner.JUnitCore','ls.augment.com.hook.BypassAwakeningAndroidTest','ls.augment.com.hook.ChargeProtectionAndroidTest'],cwd=BASE).returncode
+ return subprocess.run([str(JAVA/'java.exe'),'-Dfile.encoding=UTF-8','-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2','-Dduo.evidence='+str(BASE),'-cp',cp,'org.junit.runner.JUnitCore','ls.augment.com.hook.BypassAwakeningAndroidTest'],cwd=BASE).returncode
 if __name__=='__main__':raise SystemExit(main())

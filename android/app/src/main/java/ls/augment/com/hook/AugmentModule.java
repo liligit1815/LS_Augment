@@ -341,9 +341,6 @@ public final class AugmentModule extends RootEarlyModule {
         installPackageStage("connections", () -> ConnectionExtrasHook.install(this, param.getClassLoader(), readyPackageName));
         installPackageStage("game_extras", () -> GameExtrasHook.install(this, param.getClassLoader(), readyPackageName));
         installPackageStage("bypass_charging", () -> BypassChargingHook.install(this, param.getClassLoader(), readyPackageName));
-        if (ls.augment.com.ChargeProtection.HOST.equals(readyPackageName) && readyPackageName.equals(processName)) {
-            installPackageStage("charge_protection", () -> ChargeProtectionHook.install(this, param.getClassLoader()));
-        }
         installPackageStage("collab_unlock", () -> CollabUnlockHook.install(this, param.getClassLoader(), readyPackageName));
         installPackageStage("collab_render", () -> CollabRenderHook.install(this, param.getClassLoader(), readyPackageName));
         installPackageStage("entry_visibility", () -> EntryVisibilityHook.install(this, param.getClassLoader(), readyPackageName));

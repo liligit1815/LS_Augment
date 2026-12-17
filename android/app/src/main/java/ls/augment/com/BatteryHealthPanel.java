@@ -33,7 +33,6 @@ final class BatteryHealthPanel {
     }
     private final UiKit ui;private final State state;private final Button detect;private final TextView status;
     private final LinearLayout view,results;private final Runnable changed=this::render;
-    private final ChargeProtectionPanel protection;
     BatteryHealthPanel(UiKit ui,State state,ExecutorService worker){
         this.ui=ui;this.state=state;
         view=new LinearLayout(ui.activity);view.setOrientation(LinearLayout.VERTICAL);view.setTag("battery-health-panel");
@@ -41,14 +40,12 @@ final class BatteryHealthPanel {
         status=ui.text("",13,ui.muted,false);status.setTag("battery-health-status");action.addView(status,ui.margins(0,8,0,12));
         detect=ui.tonalButton("开始检测");detect.setTag("battery-health-detect");detect.setMinHeight(ui.dp(48));
         detect.setOnClickListener(button->state.detect(worker,ui.activity.getApplicationContext()));action.addView(detect,ui.margins(0,0,0,8));view.addView(action,ui.wrap());
-        protection=ChargeProtectionPanel.add(ui,view);
         ui.addDetailSectionTitle(view,"检测结果");results=ui.preferenceCard();results.setTag("battery-health-results");view.addView(results,ui.wrap());
         TextView explanation=ui.text("健康度按同一接口的满充估算与设计容量计算。计量电量是剩余电荷与满充估算之比，可能与系统电量不同。电池电流保留接口原始方向。",12,ui.muted,false);
         view.addView(explanation,ui.margins(0,12,0,0));state.listener=changed;render();
     }
     View view(){return view;}
-    void resume(){if(protection!=null)protection.refresh();}
-    void close(){if(state.listener==changed)state.listener=null;if(protection!=null)protection.close();}
+    void close(){if(state.listener==changed)state.listener=null;}
     private void render(){
         detect.setEnabled(!state.loading);detect.setText(state.loading?"正在检测…":state.sample==null?"开始检测":"重新检测");
         status.setText(state.loading?"正在读取本机电池数据…":state.sample==null?"读取电量、充电状态、容量、健康度和循环次数。":"检测时间："+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.MEDIUM).format(new Date(state.sample.at)));

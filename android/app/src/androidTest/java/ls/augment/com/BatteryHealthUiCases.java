@@ -10,6 +10,8 @@ import android.widget.*;
 import java.io.*;
 import java.lang.reflect.Field;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.*;
 
@@ -66,6 +68,12 @@ final class BatteryHealthUiCases implements Application.ActivityLifecycleCallbac
                 if("display".equals(id))verifyRefresh(a);
                 if(route.equals(ROUTE)){
                     main(()->{
+                        ViewGroup panel=(ViewGroup)tag(a,"battery-health-panel");
+                        require(panel.getChildCount()==4&&panel.getChildAt(0)==tag(a,"battery-health-action-card")
+                                &&panel.getChildAt(1)==tag(a,"section-title:检测结果")
+                                &&panel.getChildAt(2)==tag(a,"battery-health-results")
+                                &&panel.getChildAt(3) instanceof TextView,
+                                "Detection leads directly to results without a charging control");
                         BatteryHealthPanel.State s=state(a);
                         String raw=("~type|Battery\n~charge_full|6888000\n~charge_full_design|8000000\n~cycle_count|207\n"
                                 +"~charge_counter|6639000\n~voltage_now|4312000\n~current_now|211000\n"
@@ -85,8 +93,12 @@ final class BatteryHealthUiCases implements Application.ActivityLifecycleCallbac
                     capture("battery-sample");
                 }
                 scrollBottom(a);
+                if(route.equals(ROUTE)){
+                    require(main(()->fullyVisible(tag(a,"battery-health-source"))
+                            &&fullyVisible(((ViewGroup)tag(a,"battery-health-panel")).getChildAt(3))),
+                            "The battery page ends with a fully visible source and explanation");
+                }
                 capture(id+"-bottom");
-                if(route.equals(ROUTE))verifyLimitControls(a);
             }
             require(before.equals(config.snapshot()),"Preview must not change settings");
             return new JSONObject().put("layouts",layouts).put("checks",checks).put("screenshots",screenshots);
@@ -173,11 +185,18 @@ final class BatteryHealthUiCases implements Application.ActivityLifecycleCallbac
 
     private void scrollBottom(Activity page)throws Exception{
         settle();
+        // The scroll position can change before the compositor receives the new frame.
+        CountDownLatch drawn=new CountDownLatch(1);
         main(()->{
             ScrollView scroll=(ScrollView)tag(page,"detail-scroll");
             scroll.scrollTo(0,scroll.getChildAt(0).getHeight());
+            if(scroll.isHardwareAccelerated()){
+                scroll.getViewTreeObserver().registerFrameCommitCallback(drawn::countDown);
+                scroll.invalidate();
+            }else scroll.postOnAnimation(drawn::countDown);
             return null;
         });
+        require(drawn.await(10,TimeUnit.SECONDS),"Bottom frame was not drawn");
         settle();
         require(main(()->!tag(page,"detail-scroll").canScrollVertically(1)),"Scroll reached the last row");
     }
@@ -229,52 +248,6 @@ final class BatteryHealthUiCases implements Application.ActivityLifecycleCallbac
             if(java.nio.file.Files.size(dir.resolve("mountinfo"))>0)require(raw.contains("|masked|1"),"Missing mount flag in "+raw);
             return result;
         }finally{child.destroy();}
-    }
-    private void verifyLimitControls(Activity page)throws Exception{
-        // No OEM host is needed for the layout check. Never send an actual adjustment.
-        if(main(()->tag(page,"charge-protection-action")!=null))return;
-        ChargeProtectionPanel panel=main(()->{
-            Field field=EnhancementSettingsActivity.class.getDeclaredField("ui");
-            field.setAccessible(true);
-            LinearLayout parent=(LinearLayout)tag(page,"battery-health-panel");
-            ChargeProtectionPanel preview=new ChargeProtectionPanel((UiKit)field.get(page),parent);
-            Bundle data=new Bundle();
-            data.putInt(ChargeProtection.MODE,ChargeProtection.SMART);
-            preview.render(ChargeProtection.READ,ChargeProtection.OK,data);
-            View button=tag(page,"charge-protection-action");
-            require(button.getVisibility()==View.GONE,"No operation in smart mode");
-            data.putInt(ChargeProtection.MODE,ChargeProtection.OFF);
-            preview.render(ChargeProtection.READ,ChargeProtection.OK,data);
-            require("启用 80% 充电上限".contentEquals(((Button)button).getText()),"Restore is available");
-            data.putInt(ChargeProtection.MODE,ChargeProtection.LIMIT_80);
-            data.putInt(ChargeProtection.AUTO,1);
-            data.putInt(ChargeProtection.THRESHOLD,85);
-            preview.render(ChargeProtection.READ,ChargeProtection.OK,data);
-            require(((TextView)tag(page,"charge-protection-status")).getText().toString().contains("85%"),"Separation setting is separate");
-            return preview;
-        });
-        try{
-            settle();
-            scrollBottom(page);
-            capture("charge-limit");
-            Dialog dialog=main(()->{
-                Button button=(Button)tag(page,"charge-protection-action");
-                require(button.getHeight()>=47.5f*page.getResources().getDisplayMetrics().density,"Limit touch target");
-                require(button.getFilterTouchesWhenObscured()&&button.performClick(),"Action opens protected confirmation");
-                Field field=ChargeProtectionPanel.class.getDeclaredField("confirmation");
-                field.setAccessible(true);
-                return (Dialog)field.get(panel);
-            });
-            capture("charge-confirm");
-            main(()->{
-                View accept=dialog.getWindow().getDecorView().findViewWithTag("glass-dialog-confirm");
-                require(dialog.isShowing()&&accept!=null&&accept.getFilterTouchesWhenObscured(),"Confirmation required");
-                android.graphics.Rect rect=new android.graphics.Rect();
-                require(accept.getGlobalVisibleRect(rect)&&rect.height()>=accept.getHeight()-1,"Confirmation button visible");
-                dialog.cancel();
-                return null;
-            });
-        }finally{main(()->{panel.close();return null;});}
     }
     private JSONObject execute()throws Exception{
         AppConfig config=new AppConfig(context);Map<String,String> before=new LinkedHashMap<>(config.snapshot());

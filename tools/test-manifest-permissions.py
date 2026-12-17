@@ -73,18 +73,29 @@ class PermissionContractTests:
         PROJECT.check_manifest()
         self.validate(BASE)
 
-    def test_control_permissions_require_signature(self):
-        for name in ('ls.augment.com.CHARGE_CONTROL', 'ls.augment.com.STEP_CONTROL'):
-            for level in (None, 'normal', 'dangerous', 'signature|privileged'):
-                with self.subTest(name=name, level=level):
-                    tree = deepcopy(BASE)
-                    node = next(entry for entry in tree.findall('permission') if entry.get(ANDROID + 'name') == name)
-                    if level is None:
-                        tree.remove(node)
-                    else:
-                        node.set(ANDROID + 'protectionLevel', level)
-                    with self.assertRaisesRegex(AssertionError, 'signature-only'):
-                        self.validate(tree)
+    def test_step_control_requires_signature(self):
+        for level in (None, 'normal', 'dangerous', 'signature|privileged'):
+            with self.subTest(level=level):
+                tree = deepcopy(BASE)
+                node = next(entry for entry in tree.findall('permission')
+                            if entry.get(ANDROID + 'name') == 'ls.augment.com.STEP_CONTROL')
+                if level is None:
+                    tree.remove(node)
+                else:
+                    node.set(ANDROID + 'protectionLevel', level)
+                with self.assertRaisesRegex(AssertionError, 'signature-only'):
+                    self.validate(tree)
+
+    def test_only_step_control_can_be_declared(self):
+        self.assertEqual([node.get(ANDROID + 'name') for node in BASE.findall('permission')],
+                         ['ls.augment.com.STEP_CONTROL'])
+        for name in ('ls.augment.com.STEP_CONTROL', 'ls.augment.com.OTHER_CONTROL'):
+            with self.subTest(name=name):
+                tree = deepcopy(BASE)
+                ET.SubElement(tree, 'permission', {ANDROID + 'name': name,
+                                                   ANDROID + 'protectionLevel': 'signature'})
+                with self.assertRaisesRegex(AssertionError, 'signature-only'):
+                    self.validate(tree)
 
     def test_supported_api_range(self):
         for sdk in (35, 36):

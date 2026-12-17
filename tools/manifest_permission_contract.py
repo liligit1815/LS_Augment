@@ -5,7 +5,6 @@ ANDROID_URI = 'http://schemas.android.com/apk/res/android'
 APPLICATION_PERMISSION_PURPOSES = {
     'android.permission.READ_CALENDAR': 'opt-in next timed event from the current user calendar',
     'ls.augment.com.STEP_CONTROL': 'signature-protected Step control between the module and SystemUI',
-    'ls.augment.com.CHARGE_CONTROL': 'signature-protected user requests for the native 80% charging preference',
     'android.permission.QUERY_ALL_PACKAGES': 'hidden-app management and app discovery',
     'android.permission.RECEIVE_BOOT_COMPLETED': 'BootReceiver schedules phone-side recovery',
     'android.permission.PACKAGE_USAGE_STATS': 'existing workbench usage sorting, gated by explicit usage access and AppOps',
@@ -39,11 +38,10 @@ def validate_permission_declarations(declarations, minimum_sdk):
 
 
 def validate_control_permissions(declarations):
-    # The receivers run in privileged OEM processes. Only the module signer may use them.
-    for name in ('ls.augment.com.CHARGE_CONTROL', 'ls.augment.com.STEP_CONTROL'):
-        levels = [level for permission, level in declarations if name == permission]
-        assert len(levels) == 1 and levels[0] in ('signature', 2), \
-            f'{name} must have exactly one signature-only permission declaration'
+    # Step is the only custom permission. Both source XML and compiled AXML are checked.
+    name = 'ls.augment.com.STEP_CONTROL'
+    assert len(declarations) == 1 and declarations[0][0] == name and declarations[0][1] in ('signature', 2), \
+        f'{name} must be the only custom permission and have signature-only protection'
 
 
 def validate_manifest_permissions(manifest_text, minimum_sdk):
