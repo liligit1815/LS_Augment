@@ -18,6 +18,8 @@ public final class FeedbackEvents {
                     "source_hidden", "source_empty", "source_alpha_low", "split_hidden",
                     "split_alpha_low", "split_alpha_restored", "text_transparent", "text_unmeasured",
                     "text_clipped", "draw_pending", "wake_unconfirmed", "wake_repaired"),
+            "ISLAND", Set.of("session_submitted", "media_data_submitted", "media_source_missing",
+                    "media_source_rejected", "media_send_failed", "cards_unavailable"),
             "LYRICS", Set.of("panel_fullscreen", "panel_ordinary", "panel_vertical",
                     "panel_header_missing", "panel_seek_missing", "panel_space_insufficient",
                     "panel_layout_missing", "bind_failed"),

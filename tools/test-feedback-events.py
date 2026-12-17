@@ -204,6 +204,12 @@ public class TestFeedbackEvents {
         check(FeedbackEvents.sample("CLOCK","wake_deferred",599,now)==null,"clock throttled");
         check(FeedbackEvents.sample("CLOCK","wake_refreshed",101,now)!=null,"independent code");
         check(FeedbackEvents.sample("CLOCK","wake_deferred",600,now)!=null,"clock 500ms boundary");
+        for(String event:new String[]{"session_submitted","media_data_submitted","media_source_missing","media_source_rejected","media_send_failed","cards_unavailable"}){
+            String sample=FeedbackEvents.sample("ISLAND",event,100,now);
+            check(sample!=null&&FeedbackEvents.valid(sample,0,now),"island code must round trip");
+            check(FeedbackEvents.sample("ISLAND",event,4999,now)==null,"island code throttled");
+        }
+        check(FeedbackEvents.sample("ISLAND","session_submitted private text",100,now)==null,"no media data in feedback");
         check(FeedbackEvents.sample("LYRICS","panel_vertical",100,now)!=null,"lyrics allowed");
         check(FeedbackEvents.sample("LYRICS","panel_vertical",5099,now)==null,"lyrics throttled");
         check(FeedbackEvents.sample("LYRICS","panel_vertical",5100,now)!=null,"lyrics 5s boundary");

@@ -450,6 +450,12 @@ final class IslandLiveScenes {
     private Drawable icon(String pkg){try{return context.getPackageManager().getApplicationIcon(pkg);}catch(Exception missing){return null;}}
     private int presentation(IslandEvent event){return event.sourcePackage.isEmpty()?IslandEnvironmentRules.INHERIT:
             IslandPresentation.mode(context,root,user,event.scene,event.sourcePackage,event.sourceChannel,IslandEnvironmentRules.INHERIT);}
+    static void unavailable(Context context,String reason){
+        // These settings require this host's explicit result, even if refresh() never ran.
+        for(String scene:new String[]{"daily_weather","next_calendar","published_activity","toast","ongoing",
+                "notification_count","navigation","screen_record","hotspot"})
+            FeatureSettings.diagnostic(context,IslandSceneRegistry.key(scene)+"_capability","unavailable:host:"+reason);
+    }
     private void capability(String scene,boolean ready,String reason){
         FeatureSettings.diagnostic(context,IslandSceneRegistry.key(scene)+"_capability",ready?"ready:"+BuildConfig.VERSION_CODE:"unavailable:"+reason);
     }
@@ -465,7 +471,7 @@ final class IslandLiveScenes {
     void close(){if(closed)return;closed=true;MAIN.removeCallbacks(changed);FeatureSettings.removeSnapshotListener(changed);
         if(root.getViewTreeObserver().isAlive())root.getViewTreeObserver().removeOnPreDrawListener(layout);
         if(statusBar.getViewTreeObserver().isAlive())statusBar.getViewTreeObserver().removeOnPreDrawListener(layout);
-        context.getContentResolver().unregisterContentObserver(screenState);
+        if(zteScreenContract)try{context.getContentResolver().unregisterContentObserver(screenState);}catch(RuntimeException ignored){}
         try{context.unregisterReceiver(environment);}catch(RuntimeException ignored){}
         if(hotspot!=null&&hotspotRemove!=null&&hotspotCallback!=null)try{hotspotRemove.invoke(hotspot,hotspotCallback);}catch(Exception ignored){}
         if(builtin!=null)builtin.close();if(ongoing!=null)ongoing.close();if(counts!=null)counts.close();if(toasts!=null)toasts.close();release();if(active==this)active=null;

@@ -1,15 +1,11 @@
 package ls.augment.com.hook;
 
-import android.app.KeyguardManager;
 import android.app.PendingIntent;
-import android.app.ActivityOptions;
 import android.content.Context;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSession;
 import android.media.session.MediaSessionManager;
-import android.os.PowerManager;
-import android.os.Build;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -265,17 +261,13 @@ final class NativeIslandMediaAdmission {
             Object panel=panelGet.invoke(island);if(!panelType.isInstance(panel))return sourceFallback("panel_unavailable");
             MediaController bound=(MediaController)panelController.get(panel);
             if(bound==null||!live.getSessionToken().equals(bound.getSessionToken())||!pkg.equals(panelPackage.get(panel)))return sourceFallback("panel_source_changed");
-            KeyguardManager keyguard=context.getSystemService(KeyguardManager.class);PowerManager power=context.getSystemService(PowerManager.class);
-            if(keyguard==null||keyguard.isKeyguardLocked()||power==null||!power.isInteractive())return sourceFallback("display_unavailable");
-            PendingIntent intent=live.getSessionActivity();if(intent==null||!intent.isActivity()||!pkg.equals(intent.getCreatorPackage()))return sourceFallback("activity_unavailable");
-            int uid=context.getPackageManager().getApplicationInfo(pkg,0).uid;
-            if(uid<0||uid!=intent.getCreatorUid()||uid/100000!=android.os.Process.myUid()/100000)return sourceFallback("activity_identity_changed");
+            if(!IslandMediaSource.interactive(context))return sourceFallback("display_unavailable");
+            PendingIntent intent=live.getSessionActivity();
+            if(!IslandMediaSource.trusted(context,intent,pkg,android.os.Process.myUid()/100000))return sourceFallback("activity_unavailable");
             MediaController confirmed=liveCandidate();
             if(confirmed==null||!live.getSessionToken().equals(confirmed.getSessionToken())||!intent.equals(confirmed.getSessionActivity()))return sourceFallback("session_changed");
-            ActivityOptions options=ActivityOptions.makeBasic();
-            options.setPendingIntentBackgroundActivityStartMode(Build.VERSION.SDK_INT>=36?
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS:ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-            intent.send(context,0,null,null,null,null,options.toBundle());
+            if(!IslandMediaSource.interactive(context))return sourceFallback("display_unavailable");
+            IslandMediaSource.submit(context,intent,true);
             // As with ordinary island source actions, this records submission, not foreground proof.
             FeatureRuntimeLog.state("ISLAND_MEDIA_SOURCE","result","session_activity_submitted");return true;
         }catch(Exception|LinkageError unavailable){

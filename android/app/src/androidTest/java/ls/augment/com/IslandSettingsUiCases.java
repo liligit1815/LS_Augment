@@ -44,7 +44,13 @@ final class IslandSettingsUiCases {
                 require(((FieldEditQueue)get(activity,"pending")).restorableValues().isEmpty(),"no browsing writes");
                 require(tag("navigation:native-island-settings")==null,"retired OEM settings entry removed");
                 View feature=tag("native-feature:systemui:island_enabled");
-                require(feature!=null&&((ViewGroup)feature).getChildAt(1).getVisibility()==View.GONE,"master starts collapsed");
+                // The optional host warning is a sibling of the fold, even when it is visible.
+                View appearance=feature==null?null:description(feature,"展开全局外观");
+                require(appearance!=null&&!appearance.isShown()&&description(feature,"展开红魔Duo灵动岛配置")!=null,"master starts collapsed");
+                View warning=tag("device-feature-unavailable:"+SystemUiOptions.ISLAND);
+                String capability=context.getSharedPreferences(AppConfig.DIAGNOSTICS,0).getString(DuoIslandPolicy.CAPABILITY,"");
+                boolean unavailable=ConfigSchema.truthy(before.get(SystemUiOptions.ISLAND))&&capability.startsWith("unavailable:");
+                require(warning!=null&&warning.isShown()==unavailable,"host warning follows detected availability");
                 for(String retired:new String[]{"ls_augment_island_custom_appearance","ls_augment_rm_island_width","ls_augment_rm_island_height","ls_augment_rm_island_offset_x","ls_augment_rm_island_offset_y","ls_augment_rm_island_transparent","ls_augment_rm_island_app_style",NativeIslandSceneOptions.key("media"),NativeIslandSceneOptions.key("charging")}) {
                     require(!controls.containsKey(retired),"retired UI removed "+retired);
                     require(!ConfigSchema.runtimeDefaults().containsKey(retired),"retired execution removed "+retired);
@@ -55,8 +61,10 @@ final class IslandSettingsUiCases {
                     require(controls.get(scene.key) instanceof Switch,"actual scene control "+scene.id);
                     String text=(String)help.invoke(activity,scene.id);require(text!=null&&!text.isBlank(),"scene has current help "+scene.id);
                     Switch control=(Switch)controls.get(scene.key);
+                    String blocked=(String)reason.invoke(activity,scene.id);
+                    require(control.isEnabled()==(blocked.isEmpty()||control.isChecked()),"capability or saved opt-out "+scene.id);
                     settings.put(new JSONObject().put("id",scene.id).put("title",scene.title).put("key",scene.key)
-                            .put("saved",before.get(scene.key)).put("enabled",control.isEnabled()).put("unavailable",reason.invoke(activity,scene.id)).put("help",text));
+                            .put("saved",before.get(scene.key)).put("enabled",control.isEnabled()).put("unavailable",blocked).put("help",text));
                 }
                 require(controls.containsKey(IslandNoticeBlacklist.KEY),"ordinary blacklist exists");
                 require(controls.containsKey(IslandNoticeRules.KEY),"channel exceptions preserved");
@@ -67,7 +75,7 @@ final class IslandSettingsUiCases {
             capture("01-collapsed");
             main(()->{View arrow=description(root(),"展开红魔Duo灵动岛配置");require(arrow!=null&&arrow.isEnabled(),"enabled master fold");arrow.performClick();return null;});
             settle();main(()->{
-                View fold=description(root(),"展开全局外观");require(fold!=null,"global appearance fold");
+                View fold=description(root(),"展开全局外观");require(fold!=null&&fold.isShown(),"global appearance fold");
                 fold.performClick();return null;
             });
             settle();main(()->{

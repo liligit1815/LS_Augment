@@ -98,11 +98,18 @@ final class MagicIslandScenes {
             Field nativePending=typed(manager,"mPendingUpdateTask",Runnable.class);
             module.registerFeatureHook(module.prepareFeatureHook(polling,"native_island.ordered_updates",false).intercept(chain->{
                 MagicIslandScenes owner=active;Object card=chain.getArg(0);
-                if(owner!=null&&owner.host==chain.getThisObject()&&owner.replayingAdd==card&&Boolean.TRUE.equals(chain.getArg(1))){
-                    owner.replayingAdd=null;return chain.proceed();
+                if(replayingUpdate.get()||owner==null||owner.host!=chain.getThisObject()||card==null)return chain.proceed();
+                String id=(String)key.invoke(card);
+                boolean adding=Boolean.TRUE.equals(chain.getArg(1));
+                boolean navigation=DuoNotificationCards.navigationCard(owner.host,card);
+                boolean tracked=navigation||"media_island".equals(id);
+                if(owner.replayingAdd==card&&adding){
+                    owner.replayingAdd=null;
+                    if(tracked&&owner.obsolete(id,card,true))return null;
+                    return chain.proceed();
                 }
-                if(replayingUpdate.get()||owner==null||owner.host!=chain.getThisObject()||card==null
-                        ||!owner.completing((String)key.invoke(card)))return chain.proceed();
+                if(!navigation&&!owner.completing(id))return chain.proceed();
+                if(tracked&&owner.obsolete(id,card,adding))return null;
                 boolean busy=owner.replayingAdd!=null||animation.getBoolean(owner.host)||updating.getBoolean(owner.host)||nativePending.get(owner.host)!=null;
                 if(!busy&&(owner.updates==null||owner.updates.idle()))return chain.proceed();
                 if(owner.updates==null)owner.updates=new IslandNativeUpdateQueue(()->{
@@ -114,9 +121,12 @@ final class MagicIslandScenes {
                 },()->FeatureRuntimeLog.state("ISLAND_NATIVE_UPDATE_QUEUE","fallback","native_animation_stalled_or_queue_full"));
                 // Capture values, never a hook Chain: delivery may occur after this callback returns.
                 Object[] args={card,chain.getArg(1),chain.getArg(2)};
-                FeatureRuntimeLog.state("ISLAND_NATIVE_UPDATE_QUEUE","waiting","scene="+MagicIslandPolicy.scene((String)key.invoke(card))+";add="+args[1]);
-                owner.updates.offer(()->{
-                    if(Boolean.TRUE.equals(args[1])){
+                String scene=navigation?"navigation":MagicIslandPolicy.scene(id);
+                FeatureRuntimeLog.state("ISLAND_NATIVE_UPDATE_QUEUE","waiting","scene="+scene+";add="+adding);
+                owner.updates.offer(tracked?card:null,adding,()->{
+                    // Recheck after the animation. Either side may have been replaced meanwhile.
+                    if(tracked&&owner.obsolete(id,card,adding))return;
+                    if(adding){
                         // The preceding removal can hide the window. Re-enter the OEM add entry
                         // to re-evaluate privacy/layout gates and restore its window before polling.
                         owner.replayingAdd=card;
@@ -134,6 +144,22 @@ final class MagicIslandScenes {
             }));
             return 1;
         }catch(Exception missing){module.logFeatureInfo("ISLAND_NATIVE_UPDATE_QUEUE unavailable:"+missing.getMessage());return 0;}
+    }
+    private boolean obsolete(String id,Object card,boolean adding){
+        try{
+            Object registry=cards.get(host);
+            if(registry instanceof Map){
+                Object current=((Map<?,?>)registry).get(id);
+                if(adding)return current!=card;
+                // OEM removal checks membership by ID. Once a replacement is mounted,
+                // removing a detached predecessor would animate the replacement away.
+                return current!=card&&current instanceof View&&card instanceof View
+                        &&((View)card).getParent()==null&&((View)current).getParent()!=null;
+            }
+        }catch(IllegalAccessException unavailable){
+            FeatureRuntimeLog.state("ISLAND_NATIVE_UPDATE_QUEUE","native","registry_inaccessible");
+        }
+        return false;
     }
     MagicIslandScenes(Context context,Object host)throws Exception{
         if(!installed)throw new IllegalStateException("magic_scene_hooks_missing");

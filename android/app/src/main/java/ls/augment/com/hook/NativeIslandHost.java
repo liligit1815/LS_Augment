@@ -80,11 +80,13 @@ final class NativeIslandHost {
     private IslandGestureActions.Target gesture;
     private Object gestureRevision;
     private boolean nativeRequested;
+    private Runnable retryCards;
     private View waitingNativeRoot;
     private View.OnAttachStateChangeListener nativeAttach;
     private final Runnable nativeAttachTimeout=()->{
         if(waitingNativeRoot!=null&&!waitingNativeRoot.isAttachedToWindow()){
             cancelNativeWait();report("native_selection_unavailable:native_window_attach_timeout");
+            cardsUnavailable("native_window_attach_timeout");
         }
     };
     private final Runnable publish=this::publishCurrent;
@@ -302,7 +304,8 @@ final class NativeIslandHost {
     }
     boolean acquire(){
         if(acquired)return true;
-        if(active!=null&&active!=this)return false;
+        // The attachment callback already owns the next presentation on this window.
+        if(waitingNativeRoot!=null||active!=null&&active!=this)return false;
         try{
             feature=invokeStatic("com.zte.base.Feature","get",new Class<?>[]{String.class},"DYNAMIC_ISLAND");
             manager=field(feature,"mDynamicIslandManager");
@@ -363,6 +366,7 @@ final class NativeIslandHost {
         boolean wasRequested=nativeRequested;
         nativeRequested=selected;
         if(!selected){
+            cancelCardRetry();
             if(appearanceHost!=null){appearanceHost.close();appearanceHost=null;}
             if(nativeSurface!=null){nativeSurface.close();nativeSurface=null;}
             if(musicRecovery!=null){musicRecovery.close();musicRecovery=null;}
@@ -386,7 +390,14 @@ final class NativeIslandHost {
             }
             return;
         }
-        if(nativeSelected&&nativeOwner==this){if(appearanceHost!=null)appearanceHost.configure();if(nativeScenes!=null)nativeScenes.configurationChanged();if(magicScenes!=null)magicScenes.refresh();if(nativeSurface!=null)nativeSurface.refresh();return;}
+        if(nativeSelected&&nativeOwner==this){
+            if(retryCards!=null)retryCards.run();
+            if(appearanceHost!=null)appearanceHost.configure();
+            if(nativeScenes!=null)nativeScenes.configurationChanged();
+            if(magicScenes!=null)magicScenes.refresh();
+            if(nativeSurface!=null)nativeSurface.refresh();
+            return;
+        }
         if(nativeOwner!=null&&nativeOwner!=this)nativeOwner.selectNative(false);
         try{
             Object f=invokeStatic("com.zte.base.Feature","get",new Class<?>[]{String.class},"DYNAMIC_ISLAND");
@@ -409,6 +420,9 @@ final class NativeIslandHost {
                 awaitNativeWindow(awaiting);report("native_pending:window_attach");return;
             }
             cancelNativeWait();
+            // Withdraw any compatibility card before the new host starts listening.
+            // Once notificationCards exists, hide() targets that host instead.
+            if(acquired)release();
             call(m,"initSystemIconContainer",phone);
             View keyguard=keyguardView.get();if(keyguard!=null)call(m,"initKeyguardSystemIconContainer",keyguard);
             if(!set(f,"mEnabled",true)||!Boolean.TRUE.equals(call(f,"enabled")))
@@ -432,14 +446,7 @@ final class NativeIslandHost {
             if(on&&fullscreen&&musicRecovery==null)try{
                 musicRecovery=new NativeIslandMusicRecovery(context,m,pm);musicRecovery.start();
             }catch(Exception missing){FeatureRuntimeLog.state("ISLAND_MUSIC_RECOVERY","unavailable","unavailable:"+cause(missing));}
-            if(notificationCards==null)try{
-                notificationCards=new DuoNotificationCards((Context)field(m,"mContext"),loader,pm,fullscreen,longClick,phone);
-                notificationCards.panelChanged=()->{if(panelChanged!=null)panelChanged.run();};
-                FeatureSettings.diagnostic(context,ls.augment.com.DuoIslandPolicy.CAPABILITY,"ready:"+ls.augment.com.BuildConfig.VERSION_CODE);
-            }catch(Exception missing){FeatureSettings.diagnostic(context,ls.augment.com.DuoIslandPolicy.CAPABILITY,"unavailable:"+cause(missing));}
-            if(liveScenes==null&&notificationCards!=null){
-                liveScenes=new IslandLiveScenes(context,loader,pm,fullscreen,(View)view,phone);liveScenes.start();
-            }
+            attachCards(m,pm,fullscreen,(View)view);
             if(fullscreen&&nativeSurface==null)try{
                 nativeSurface=new IslandNativeSurface(context,pm);nativeSurface.start();
                 FeatureSettings.diagnostic(context,"ls_augment_island_surface","ready:"+ls.augment.com.BuildConfig.VERSION_CODE);
@@ -449,6 +456,7 @@ final class NativeIslandHost {
             report("duo_owner;enabled="+on+";feature="+call(f,"enabled")+";windowAttached=true;duo=true;fullscreen="+fullscreen
                     +";scene_extensions="+(fullscreen?(magicScenes!=null?"fullscreen_native_scenes":"fullscreen_native_only"):"capability_checked"));
         }catch(Exception failure){
+            cancelCardRetry();
             NativeIslandSettingsHook.synchronize(context,false);
             if(appearanceHost!=null){appearanceHost.close();appearanceHost=null;}
             if(nativeSurface!=null){nativeSurface.close();nativeSurface=null;}
@@ -466,8 +474,45 @@ final class NativeIslandHost {
                 if(pm!=null)try{call(pm,"onDynamicIslandSettingsChanged",NativeIslandSettingsHook.nativeEnabled(context,baselineFeature));}catch(Exception ignored){}
             }
             report("native_selection_unavailable:"+cause(failure));
-            FeatureSettings.diagnostic(context,ls.augment.com.DuoIslandPolicy.CAPABILITY,"unavailable:"+cause(failure));
+            cardsUnavailable(cause(failure));
         }
+    }
+    private void attachCards(Object manager,Object permanent,boolean fullscreen,View root){
+        if(liveScenes!=null)return;
+        try{
+            if(notificationCards==null){
+                Context nativeContext=(Context)field(manager,"mContext");
+                if(nativeContext==null)throw new IllegalStateException("card_context_not_ready");
+                notificationCards=new DuoNotificationCards(nativeContext,loader,permanent,fullscreen,longClick,phone);
+                notificationCards.panelChanged=()->{if(panelChanged!=null)panelChanged.run();};
+            }
+            liveScenes=new IslandLiveScenes(context,loader,permanent,fullscreen,root,phone);
+            liveScenes.start();
+            cancelCardRetry();
+            FeatureSettings.diagnostic(context,ls.augment.com.DuoIslandPolicy.CAPABILITY,"ready:"+ls.augment.com.BuildConfig.VERSION_CODE);
+        }catch(Exception|LinkageError missing){
+            if(liveScenes!=null){liveScenes.close();liveScenes=null;}
+            cardsUnavailable(cause(missing));
+            // A window attach can precede the last OEM fields. Try once on the next main
+            // loop, then only on configuration changes. Never initialize the native host twice.
+            if(retryCards==null){
+                retryCards=()->{
+                    if(nativeRequested&&nativeOwner==this&&nativeSelected&&root.isAttachedToWindow()
+                            &&field(nativeFeature,"mDynamicIslandManager")==manager
+                            &&field(manager,"mPermanentIslandManager")==permanent&&field(permanent,"mDynamicIslandRoot")==root)
+                        attachCards(manager,permanent,fullscreen,root);
+                };
+                MAIN.post(retryCards);
+            }
+        }
+    }
+    private void cancelCardRetry(){
+        if(retryCards!=null){MAIN.removeCallbacks(retryCards);retryCards=null;}
+    }
+    private void cardsUnavailable(String reason){
+        FeatureSettings.diagnostic(context,ls.augment.com.DuoIslandPolicy.CAPABILITY,"unavailable:"+reason);
+        IslandLiveScenes.unavailable(context,reason);
+        HookTelemetry.event("ISLAND","cards_unavailable");
     }
     private void awaitNativeWindow(View view){
         if(waitingNativeRoot==view)return;

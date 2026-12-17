@@ -18,7 +18,8 @@ FILES = {
  'android/content/ComponentName.java': 'package android.content;public class ComponentName {}',
  'android/content/Context.java': '''package android.content;public class Context {
  public android.media.session.MediaSessionManager service=new android.media.session.MediaSessionManager();
- public <T>T getSystemService(Class<T> t){return t.cast(service);}}''',
+ public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();}
+ public <T>T getSystemService(Class<T> t){return t.cast(t==android.app.KeyguardManager.class?new android.app.KeyguardManager():t==android.os.PowerManager.class?new android.os.PowerManager():service);}}''',
  'android/content/res/ColorStateList.java': 'package android.content.res;public record ColorStateList(int color){public static ColorStateList valueOf(int c){return new ColorStateList(c);}}',
  'android/text/format/DateUtils.java': 'package android.text.format;public class DateUtils {public static String formatElapsedTime(long v){return Long.toString(v);}}',
  'android/view/View.java': '''package android.view;import java.util.*;public class View {
@@ -76,10 +77,11 @@ FILES = {
  Map<String,Hook> hooks=new HashMap<>();Hook prepareFeatureHook(Method m,String n,boolean b){return new Hook(n);}
  void registerFeatureHook(Hook h){hooks.put(h.name,h);}void logFeatureError(String n,Throwable e){throw new AssertionError(n,e);}}''',
  'test/MediaData.java': '''package test;import android.media.session.*;public class MediaData {
+ public android.app.PendingIntent click;public android.app.PendingIntent getClickIntent(){return click;}
  public int user;public String pkg;public MediaSession.Token token;public MediaData(int u,String p,MediaSession.Token t){user=u;pkg=p;token=t;}
  public int getUserId(){return user;}public String getPackageName(){return pkg;}public MediaSession.Token getToken(){return token;}}''',
  'com/zte/feature/dynamicisland/islands/MediaIsland.java': '''package com.zte.feature.dynamicisland.islands;public class MediaIsland extends android.view.View {
- public test.MediaData mMediaData;public int mCurrentUser;public android.content.Context mCurrentUserContext=new android.content.Context();}''',
+ public test.MediaData mMediaData;public String mMediaPkg;public int mCurrentUser;public android.content.Context mCurrentUserContext=new android.content.Context();}''',
  'com/zte/feature/dynamicisland/DynamicIslandManager.java': '''package com.zte.feature.dynamicisland;public class DynamicIslandManager {
  public String mPkgName="launcher";public void updateMediaControllerStatus(){}}''',
  'com/zte/feature/dynamicisland/DynamicIslandUtils.java': '''package com.zte.feature.dynamicisland;import java.util.*;public class DynamicIslandUtils {
@@ -100,11 +102,20 @@ FILES = {
  public static class Panel extends android.view.View {public SeekBar mMediaProgress=new SeekBar();public TextView mElapsedTime=new TextView(),mTotalTime=new TextView(),mDisplayTitle=new TextView();
  public ImageView mPanelPlayPause=new ImageView();public MediaController mMediaController;public Object mSeekBarViewModel;}
  public static class Permanent {boolean present;int adds,removes,updates,delay;MediaData data;String pkg;
- public void updateMediaIsland(MediaData d,boolean playing,String p){updates++;data=d;pkg=p;}
+ public boolean mOnKeyguard,throttled;public int checks;public MediaIsland current;
+ public boolean forceNotClick(){checks++;return throttled;}public MediaIsland getPermanentIsland(){return current;}
+ public void updateMediaIsland(MediaData d,boolean playing,String p){updates++;data=d;pkg=p;current.mMediaData=d;current.mMediaPkg=p;}
  public void addPermanentIslandInner(MediaIsland s){present=true;adds++;s.attached=true;}
  public void removePermanentIsland(MediaIsland s){present=false;removes++;s.attached=false;}
  public void removeMediaIsland(boolean schedule,int ms){delay=schedule?ms:0;}
  public boolean isIslandExist(MediaIsland s){return present;}}
+ // The stock manager tests membership before posting a removal, but attaches views later.
+ public static class PostedPermanent extends Permanent {
+  final Handler main;int queued;
+  PostedPermanent(Handler main){this.main=main;}
+  public void addPermanentIslandInner(MediaIsland s){queued++;main.post(()->{if(!present)super.addPermanentIslandInner(s);});}
+  public void removePermanentIsland(MediaIsland s){if(present)main.post(()->main.post(()->super.removePermanentIsland(s)));}
+ }
  public static class ChildPermanent extends Permanent {public void updateMediaIsland(String wrong){throw new AssertionError("wrong overload");}}
  public static class ModernSessions extends MediaSessionManager {int readUser=-1,listenUser=-1;
  public List<MediaController> getActiveSessionsForUser(ComponentName n,UserHandle u){readUser=u.user();return active;}
@@ -116,9 +127,10 @@ FILES = {
  static void capture(MediaData data)throws Throwable{realData.add(data);AugmentModule.Chain c=new AugmentModule.Chain(new Object(),data,"key");
  module.hooks.get("rm.ui.native_media.data").code.run(c);check(c.proceeded==1,"capture preserves native bind");}
  static class Fixture {Handler h=new Handler();boolean enabled=true;int user;MediaIsland island;DynamicIslandManager manager;Permanent permanent;Panel panel=new Panel();
- List<String> reports=new ArrayList<>();NativeIslandMedia bridge;Fixture(boolean child,boolean modern)throws Exception{
- island=child?new ChildIsland():new MediaIsland();manager=child?new ChildManager():new DynamicIslandManager();permanent=child?new ChildPermanent():new Permanent();
- if(modern)island.mCurrentUserContext.service=new ModernSessions();bridge=new NativeIslandMedia(getClass().getClassLoader(),manager,permanent,island,panel,h,()->enabled,()->user,reports::add);}
+ List<String> reports=new ArrayList<>();NativeIslandMedia bridge;Fixture(boolean child,boolean modern)throws Exception{this(child,modern,false);}
+ Fixture(boolean child,boolean modern,boolean posted)throws Exception{
+ island=child?new ChildIsland():new MediaIsland();manager=child?new ChildManager():new DynamicIslandManager();permanent=posted?new PostedPermanent(h):child?new ChildPermanent():new Permanent();
+ permanent.current=island;if(modern)island.mCurrentUserContext.service=new ModernSessions();bridge=new NativeIslandMedia(getClass().getClassLoader(),manager,permanent,island,panel,h,()->enabled,()->user,reports::add);}
  MediaSessionManager service(){return island.mCurrentUserContext.service;}void sync(){bridge.request();h.drain();}
  MediaController add(String pkg,int state,boolean payload)throws Throwable {MediaController c=new MediaController(pkg,UUID.randomUUID().toString(),state);service().active.add(c);
  if(payload)capture(new MediaData(user,pkg,c.token));return c;}String report(){return reports.get(reports.size()-1);}}
@@ -154,6 +166,27 @@ FILES = {
  f.enabled=true;f.sync();check(f.permanent.present,"re-enable discovers existing playback");
  f.service().active.clear();f.service().changed();f.h.drain();check(!f.permanent.present&&f.report().contains("active=0"),"session removal withdraws and diagnoses");
  f.bridge.close();check(f.panel.listeners.isEmpty()&&f.h.queue.isEmpty()&&f.h.later.isEmpty(),"close clears lifecycle and pending work");}
+ for(String operation:new String[]{"withdraw","repeat","close","replace","return"}){
+  Fixture race=new Fixture(true,true,true);
+  PostedPermanent host=(PostedPermanent)race.permanent;
+  MediaController live=race.add("com.netease.cloudmusic",3,true);
+  race.bridge.request();race.h.queue.remove(0).run();
+  check(host.queued==1&&!host.present,"precondition: OEM addition is asynchronous");
+  if(operation.equals("return"))race.h.drain();
+  if(operation.equals("close"))race.bridge.close();
+  else{
+   if(!operation.equals("repeat"))race.manager.mPkgName=live.pkg;
+   race.bridge.request();race.h.queue.remove(race.h.queue.size()-1).run();
+   if(operation.equals("replace")||operation.equals("return")){
+    race.manager.mPkgName="launcher";race.bridge.request();race.h.queue.remove(race.h.queue.size()-1).run();
+   }
+  }
+  race.h.drain();
+  boolean withdrawn=operation.equals("withdraw")||operation.equals("close");
+  check(host.present!=withdrawn,"late media mount must respect latest foreground state: "+operation);
+  if(!operation.equals("return"))check(host.queued==1,"same media cannot be queued twice: "+operation);
+  race.bridge.close();race.h.drain();check(!host.present,"no late media on close");
+ }
  Fixture wait=new Fixture(false,false);MediaController a=wait.add("cn.kuwo.player",3,false);wait.sync();
  check(!wait.permanent.present&&wait.report().contains("waiting_real_data"),"no fake content without real MediaData");
  AugmentModule.Chain c=new AugmentModule.Chain(wait.manager);module.hooks.get("rm.ui.native_media.sessions").code.run(c);check(c.proceeded==1,"missing payload preserves native loop");
@@ -174,10 +207,52 @@ FILES = {
  for(boolean modern:new boolean[]{false,true}){Fixture u=new Fixture(false,modern);u.user=u.island.mCurrentUser=10;u.add("cn.kuwo.player",3,true);u.sync();
  check(u.permanent.present==modern,"other user needs explicit user APIs");if(modern){ModernSessions s=(ModernSessions)u.service();check(s.readUser==10&&s.listenUser==10,"queries and callbacks use same current user");}
  u.user=11;u.sync();check(!u.permanent.present&&u.report().contains("user_mismatch"),"user transition revokes old content immediately");u.bridge.close();}
+ for(String example:new String[]{"session","click","absent","locked","sleep","switched","wrongPkg","foreign","foreignUser","broadcast","inactive",
+         "duplicate","staleData","stalePanel","canceled","changed","throttle","retired","older"}){
+  Fixture source=new Fixture(true,true);
+  MediaController live=source.add("com.netease.cloudmusic",3,true);source.sync();
+  android.app.PendingIntent action=live.intent;action.pkg=live.pkg;
+  source.permanent.data.click=new android.app.PendingIntent();source.permanent.data.click.pkg=live.pkg;
+  android.app.PendingIntent click=source.permanent.data.click;
+  switch(example){
+   case "click":live.intent=null;break;
+   case "absent":live.intent=null;source.permanent.data.click=null;break;
+   case "locked":android.app.KeyguardManager.locked=true;break;
+   case "sleep":android.os.PowerManager.awake=false;break;
+   case "switched":source.permanent.current=new ChildIsland();break;
+   case "wrongPkg":action.pkg="other";break;
+   case "foreign":action.uid++;break;
+   case "foreignUser":action.uid+=100000;break;
+   case "broadcast":action.activity=false;break;
+   case "inactive":source.service().active.clear();break;
+   case "duplicate":source.service().active.add(live);break;
+   case "staleData":source.island.mMediaData=new MediaData(0,live.pkg,live.token);break;
+   case "stalePanel":source.panel.mMediaController=new MediaController(live.pkg,"changed",3);break;
+   case "canceled":action.canceled=true;break;
+   case "changed":live.alternate=click;break;
+   case "throttle":source.permanent.throttled=true;break;
+   case "retired":source.bridge.close();break;
+   case "older":android.os.Build.VERSION.SDK_INT=35;break;
+  }
+  NativeIslandMedia.OpenResult result=source.bridge.openSource();
+  boolean session=example.equals("session")||example.equals("older"),payload=example.equals("click");
+  check(action.sends==(session?1:0)&&click.sends==(payload?1:0),"submit only the bound activity: "+example);
+  if(session||payload){
+   check(result==NativeIslandMedia.OpenResult.HANDLED&&source.permanent.checks==1,"duplicate callback: "+example);
+   check((session?action:click).mode==(example.equals("older")?1:3),"wrong platform activation mode");
+  }
+  if(example.equals("absent"))check(result==NativeIslandMedia.OpenResult.OEM&&source.permanent.checks==0,"preserve OEM path");
+  if(example.equals("canceled"))check(result==NativeIslandMedia.OpenResult.EXPAND,"canceled activity must not launch twice");
+  android.app.KeyguardManager.locked=false;android.os.PowerManager.awake=true;android.os.Build.VERSION.SDK_INT=36;
+  source.bridge.close();source.h.drain();
+ }
  check(FeatureRuntimeLog.events.stream().noneMatch(s->s.contains("song title")||s.contains("artist")),"no song/notification text in journal");
  System.out.println("PASS native island music: "+checks+" checks");}}
 '''
 }
+
+from island_media_source_test_support import add_media_source_support
+add_media_source_support(FILES)
 
 # Recompile the actual bridge against known control-panel locations and a renamed
 # payload class supplied by the OEM field. This exercises runtime capability selection.
@@ -195,7 +270,7 @@ for panel_package in ('com.android.systemui.media.controls.ui.controller', 'com.
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding='utf-8')
             paths.append(str(path))
-        paths += [str(SRC / (name + '.java')) for name in ('NativeIslandMedia', 'NativeIslandSceneContract')]
+        paths += [str(SRC / (name + '.java')) for name in ('NativeIslandMedia', 'NativeIslandSceneContract', 'IslandMediaSource')]
         java = Path(os.environ['JAVA_HOME']) / 'bin'
         suffix = '.exe' if os.name == 'nt' else ''
         subprocess.run([str(java / ('javac' + suffix)), '-encoding', 'UTF-8', '-d', directory, *paths], check=True)

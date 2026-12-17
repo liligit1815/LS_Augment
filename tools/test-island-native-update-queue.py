@@ -39,6 +39,29 @@ public class QueueTest {
   for(int i=0;i<33;i++)check(bounded.nativeCalls.get(i).equals("event"+i));
   Host reentrant=new Host();reentrant.queue.offer(()->{reentrant.nativeCalls.add("first");reentrant.operation("second");});
   check(reentrant.nativeCalls.equals(List.of("first","second")));check(reentrant.scheduled.isEmpty());
+  Host keyed=new Host();keyed.busy=true;
+  // Equal identifiers on different views must not cancel each other or reorder two sources.
+  Object retired=new String("navigation"),current=new String("navigation"),media=new Object();
+  for(int i=0;i<120;i++)keyed.queue.offer(retired,true,()->keyed.nativeCalls.add("stale"));
+  keyed.queue.offer(media,true,()->keyed.nativeCalls.add("media"));
+  keyed.queue.offer(retired,false,()->keyed.nativeCalls.add("old-remove"));
+  keyed.queue.offer(retired,false,()->keyed.nativeCalls.add("repeat-remove"));
+  keyed.queue.offer(current,true,()->keyed.nativeCalls.add("navigation"));
+  keyed.queue.offer(media,true,()->keyed.nativeCalls.add("repeat-media"));
+  check(keyed.scheduled.size()==1&&keyed.fallbacks==0);
+  keyed.end();
+  check(keyed.nativeCalls.equals(List.of("media","old-remove","navigation")));
+  check(keyed.scheduled.isEmpty()&&keyed.queue.idle());
+  Host rebuilt=new Host();rebuilt.busy=true;
+  rebuilt.queue.offer(media,false,()->rebuilt.nativeCalls.add("remove"));
+  rebuilt.queue.offer(media,true,()->rebuilt.nativeCalls.add("return"));
+  rebuilt.end();
+  check(rebuilt.nativeCalls.equals(List.of("remove","return")));
+  Host deadline=new Host();deadline.busy=true;
+  deadline.queue.offer(media,true,()->deadline.nativeCalls.add("one"));
+  deadline.now=3900;deadline.queue.offer(media,true,()->deadline.nativeCalls.add("duplicate"));
+  deadline.now=4000;deadline.frame();
+  check(deadline.fallbacks==1&&deadline.nativeCalls.equals(List.of("one")));
   System.out.println("native update queue: "+checks+" checks passed");
  }
 }

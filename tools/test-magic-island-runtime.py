@@ -93,13 +93,18 @@ files.update({
 'android/view/View.java':'''package android.view;import android.graphics.Rect;public class View implements ViewParent{
  public static final int VISIBLE=0;public ViewTreeObserver observer=new ViewTreeObserver();public boolean isAttachedToWindow(){return true;}public boolean isShown(){return true;}
  public int getWindowVisibility(){return 0;}public int getWidth(){return 100;}public int getHeight(){return 32;}public float getAlpha(){return 1;}
- public ViewParent getParent(){return null;}public boolean getGlobalVisibleRect(Rect r){return true;}public ViewTreeObserver getViewTreeObserver(){return observer;}
+ public ViewParent parent;public ViewParent getParent(){return parent;}public boolean getGlobalVisibleRect(Rect r){return true;}public ViewTreeObserver getViewTreeObserver(){return observer;}
  public void invalidate(){}public void post(Runnable r){new android.os.Handler().post(r);}public View getSmallIsland(){return null;}public View getPanelIsland(){return null;}}''',
 'ls/augment/com/hook/SystemUiAdapter.java':'''package ls.augment.com.hook;import java.lang.reflect.*;class SystemUiAdapter{
  static Object field(Object o,String n){if(o==null)return null;for(Class<?> c=o.getClass();c!=null;c=c.getSuperclass())try{Field f=c.getDeclaredField(n);f.setAccessible(true);return f.get(o);}catch(Exception ignored){}return null;}
  static Object call(Object o,String n)throws Exception{return o.getClass().getMethod(n).invoke(o);}}''',
 'ls/augment/com/IslandSceneRegistry.java':'''package ls.augment.com;public class IslandSceneRegistry{public static boolean known(String s){return true;}public static String key(String s){return "media".equals(s)?"ls_augment_rm_island_music":"charging".equals(s)?"ls_augment_rm_island_charging":"scenes_"+s;}}''',
 'ls/augment/com/hook/FeatureRuntimeLog.java':'package ls.augment.com.hook;class FeatureRuntimeLog{static void state(String a,String b,String c){}}',
+'ls/augment/com/hook/DuoNotificationCards.java':'''package ls.augment.com.hook;import java.util.*;
+ class DuoNotificationCards {
+  static Map<Object,Object> navigation=new IdentityHashMap<>();
+  static boolean navigationCard(Object manager,Object card){return navigation.get(card)==manager;}
+ }''',
 })
 for name in ['IslandOwnershipRegistry','IslandNativeUpdateQueue','hook/IslandSceneSelection','hook/IslandFrameProof']:
     files['ls/augment/com/'+name+'.java']=(SRC/(name+'.java')).read_text(encoding='utf-8')
@@ -109,9 +114,10 @@ files['com/zte/feature/dynamicisland/DynamicPermanentIsland.java']='''package co
  public String id;public DynamicPermanentIsland(String id){this.id=id;}public String getPackageName(){return id;}}'''
 files['com/zte/feature/dynamicisland/PermanentIslandManager.java']=files['com/zte/feature/dynamicisland/PermanentIslandManager.java'].replace('public Map<String,Object>', '''
  public boolean mAnimProcessing,mUpdateProcessing;public Runnable mPendingUpdateTask;
- public List<String> updateCalls=new ArrayList<>();
- public void addPermanentIslandFullScreen(DynamicPermanentIsland card,boolean launcher){new android.os.Handler().post(()->updateIslandVisibilityFullScreenPolling(card,true,launcher));}
- public void updateIslandVisibilityFullScreenPolling(DynamicPermanentIsland card,boolean add,boolean launcher){updateCalls.add(card.id+":"+add);}
+ public List<String> updateCalls=new ArrayList<>();public List<DynamicPermanentIsland> additions=new ArrayList<>();
+ public java.util.function.BiConsumer<DynamicPermanentIsland,Boolean> postedAdd;
+ public void addPermanentIslandFullScreen(DynamicPermanentIsland card,boolean launcher){new android.os.Handler().post(()->postedAdd.accept(card,launcher));}
+ public void updateIslandVisibilityFullScreenPolling(DynamicPermanentIsland card,boolean add,boolean launcher){if(add)additions.add(card);updateCalls.add(card.id+":"+add);}
  public Map<String,Object>''')
 files['ls/augment/com/hook/NativeIslandScenes.java']=files['ls/augment/com/hook/NativeIslandScenes.java'].replace('static void fullscreenCapsules', 'static boolean capsuleSupported(String s){return true;}static void fullscreenCapsules')
 
@@ -159,6 +165,10 @@ public class TestMagicIsland{
  FeatureSettings.flags.put("duo",true);FeatureSettings.flags.put("scenes",true);
  AugmentModule mod=new AugmentModule();check(MagicIslandScenes.install(mod,TestMagicIsland.class.getClassLoader())==4,"receiver contract missing");
  Child host=new Child();MagicIslandScenes gate=new MagicIslandScenes(c,host);gate.start();
+ host.postedAdd=(card,launcher)->{
+  try{mod.call(host,"updateIslandVisibilityFullScreenPolling",new Class[]{DynamicPermanentIsland.class,boolean.class,boolean.class},card,true,launcher);}
+  catch(Throwable failure){throw new AssertionError(failure);}
+ };
  FeatureSettings.flags.put("scenes_countdown",true);host.mAnimProcessing=true;
  DynamicPermanentIsland old=new DynamicPermanentIsland("zte.com.cn.alarmclock_timer_countdown");
  mod.call(host,"updateIslandVisibilityFullScreenPolling",new Class[]{DynamicPermanentIsland.class,boolean.class,boolean.class},old,false,false);
@@ -167,6 +177,57 @@ public class TestMagicIsland{
  check(host.updateCalls.equals(List.of(old.id+":false",old.id+":true")),"source remove/create order lost");
  host.mAnimProcessing=true;mod.call(host,"updateIslandVisibilityFullScreenPolling",new Class[]{DynamicPermanentIsland.class,boolean.class,boolean.class},new DynamicPermanentIsland("unknown"),true,false);
  check(host.updateCalls.get(2).equals("unknown:true"),"unknown native scene delayed");host.mAnimProcessing=false;
+ Class<?>[] poll={DynamicPermanentIsland.class,boolean.class,boolean.class};
+ FeatureSettings.flags.put("scenes_navigation",true);
+ for(boolean nav:new boolean[]{false,true}){
+  String name=nav?"ls.augment.com_duo_live_navigation_10":"media_island";
+  DynamicPermanentIsland stale=new DynamicPermanentIsland(name),current=new DynamicPermanentIsland(name);
+  if(nav){DuoNotificationCards.navigation.put(stale,host);DuoNotificationCards.navigation.put(current,host);}
+  host.updateCalls.clear();host.additions.clear();host.mAnimProcessing=true;
+  host.mAppIslandList.put(name,stale);
+  mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,stale,true,true);
+  host.mAppIslandList.remove(name);
+  mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,stale,false,false);
+  host.mAppIslandList.put(name,current);
+  for(int i=0;i<6;++i)mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,current,true,true);
+  check(host.updateCalls.isEmpty(),"navigation must not overwrite a busy OEM animation slot");
+  host.mAnimProcessing=false;android.os.Handler.drain();
+  check(host.additions.equals(List.of(current)),"stale or duplicate entry was animated for "+name+": "+host.additions.size());
+  host.additions.clear();host.mUpdateProcessing=true;
+  mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,current,true,true);
+  host.mAppIslandList.remove(name);host.mUpdateProcessing=false;android.os.Handler.drain();
+  check(host.additions.isEmpty(),"withdrawn card resurrected during replay for "+name);
+  // The OEM removes by ID. An old detached instance must not take the new instance with it.
+  host.updateCalls.clear();host.mAppIslandList.put(name,current);current.parent=host.mDynamicIslandRoot;
+  mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,stale,false,false);
+  check(host.updateCalls.isEmpty(),"detached old instance removed replacement "+name);
+  stale.parent=host.mDynamicIslandRoot;current.parent=null;
+  mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,stale,false,false);
+  check(host.updateCalls.equals(List.of(name+":false")),"mounted old instance lost native removal "+name);
+  host.updateCalls.clear();host.mAnimProcessing=true;
+  mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,stale,false,false);
+  current.parent=host.mDynamicIslandRoot;stale.parent=null;
+  host.mAnimProcessing=false;android.os.Handler.drain();
+  check(host.updateCalls.isEmpty(),"queued late removal hit replacement "+name);
+  host.mAppIslandList.remove(name);
+ }
+ DynamicPermanentIsland borrowed=new DynamicPermanentIsland("ls.augment.com_duo_live_navigation_10");
+ host.mAnimProcessing=true;mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,borrowed,true,true);
+ check(host.additions.equals(List.of(borrowed)),"unowned card with a similar key was intercepted");
+ host.mAnimProcessing=false;host.additions.clear();
+ DynamicPermanentIsland media=new DynamicPermanentIsland("media_island"),route=new DynamicPermanentIsland("ls.augment.com_duo_live_navigation_11");
+ host.mAppIslandList.put(media.id,media);host.mAppIslandList.put(route.id,route);DuoNotificationCards.navigation.put(route,host);
+ host.mAnimProcessing=true;
+ for(int i=0;i<20;i++)for(DynamicPermanentIsland card:new DynamicPermanentIsland[]{route,media})
+  mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,card,true,true);
+ host.mAnimProcessing=false;android.os.Handler.drain();
+ check(host.additions.equals(List.of(route,media)),"navigation and music must each enter once, in order");
+ host.additions.clear();host.mAnimProcessing=true;
+ mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,route,true,true);
+ host.mAnimProcessing=false;android.os.Handler.q.remove(0).run();
+ host.mAppIslandList.remove(route.id);android.os.Handler.drain();
+ check(host.additions.isEmpty(),"withdrawal between the OEM add entry and posted polling was missed");
+ host.mAppIslandList.remove(media.id);
  for(String id:new String[]{"charging_island","media_island","zte.com.cn.alarmclock_timer_countdown","com.zte.cn.zteshare_share_transfer","cn.zte.aigcinput_notebook_ai_text_generation_progress",
  "cn.zte.recorder_recorder_background","com.android.dialer_call_background","com.zte.nebulatranslation_transcription","com.zte.nebulatranslation_call","com.zte.multscr_com.zte.multscr.share_transfer","com.zte.ai.knowledge_aik_island_main_card"}){
   String scene=MagicIslandPolicy.scene(id);check(scene!=null,"missing core scene");
@@ -194,6 +255,12 @@ public class TestMagicIsland{
  check(!NativeIslandScenes.owned.contains("record"),"native card removal releases its capsule ownership");
  FeatureSettings.flags.put("scenes",true);FeatureSettings.flags.put("duo",false);
  FeatureSettings.changed();check(NativeIslandScenes.owned.isEmpty(),"master OFF restores every native capsule renderer");
+ host.mAnimProcessing=true;host.additions.clear();
+ DynamicPermanentIsland stockMap=new DynamicPermanentIsland("com.autonavi.minimap");
+ for(DynamicPermanentIsland stock:new DynamicPermanentIsland[]{media,stockMap})
+  mod.call(host,"updateIslandVisibilityFullScreenPolling",poll,stock,true,true);
+ check(host.additions.equals(List.of(media,stockMap)),"master OFF must leave stock media and navigation timing alone");
+ host.mAnimProcessing=false;
  check(Boolean.FALSE.equals(mod.call(host,"isDynamicIslandDisabled",new Class[]{String.class},"media_island")),"inactive owner still filters");FeatureSettings.flags.put("duo",true);
  gate.close();check(Boolean.FALSE.equals(mod.call(host,"isDynamicIslandDisabled",new Class[]{String.class},"media_island")),"closed host still filters");
  boolean rejected=false;try{new MagicIslandScenes(c,new Bad());}catch(NoSuchFieldException expected){rejected=true;}check(rejected,"shadowed incompatible field accepted");

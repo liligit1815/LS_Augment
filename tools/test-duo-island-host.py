@@ -83,7 +83,7 @@ public class NativeIslandHost {
  static int hookNamed(Object module,ClassLoader l,String tag,String type,String name,int argc,Before before,Object after){hooks.put(name,before);return 1;}
  static void installLegacy(){Object module=new Object(); // HOOKS
  }
- boolean acquired,originalFeature,originalEnabled,flagsOverridden;int nativeX,nativeY,nativeWidth,nativeHeight,nativeContainerWidth,nativeContainerHeight;
+ View waitingNativeRoot;boolean acquired,originalFeature,originalEnabled,flagsOverridden;int nativeX,nativeY,nativeWidth,nativeHeight,nativeContainerWidth,nativeContainerHeight;
  DuoIslandCompatibility duoCompatibility;DuoIslandLegacyCards legacyCards;String diagnostic;
  static Object invokeStatic(String name,String method,Class<?>[] types,Object...args)throws Exception{return Class.forName(name).getMethod(method,types).invoke(null,args);}
  static void rememberBaseline(Object f,boolean e){}void geometry(){}void report(String s){diagnostic=s;}static String cause(Throwable e){while(e.getCause()!=null)e=e.getCause();return e.getClass().getSimpleName()+":"+e.getMessage();}
@@ -123,6 +123,9 @@ public class NativeIslandHost {
   NativeIslandHost h=new NativeIslandHost();Permanent p=MODERN?new ModernPermanent():new Child();Manager m=setup(h,p,MODERN);
   DuoIslandCompatibility c=DuoIslandCompatibility.resolve(loader,m,p,h.context);
   check(p.wakes==0&&m.inits==0&&m.registered==0,"preflight changed lifecycle");check(c.legacyCards!=MODERN,"wrong card route");
+  h.waitingNativeRoot=h.phone;
+  check(!h.acquire()&&m.inits==0&&active==null,"fallback renderer raced an attaching native window");
+  h.waitingNativeRoot=null;
   check(h.acquire(),"acquire failed: "+h.diagnostic);check(p.wakes==1&&Feature.current.mEnabled&&p.mIsDynamicIslandEnable,"wake or gates not applied");
   check(m.inits==1&&m.registered==(MODERN?1:0),"initialization contract");check(h.diagnostic.contains("mode=duo"),"ambiguous diagnostic");
   check(h.acquire()&&m.inits==1&&p.wakes==1,"duplicate acquisition");

@@ -27,7 +27,7 @@ files['android/widget/FrameLayout.java']=files['android/widget/FrameLayout.java'
 files['android/widget/ImageView.java']=files['android/widget/ImageView.java'].replace('CENTER_CROP','CENTER_CROP,CENTER_INSIDE')
 files['android/os/Looper.java']='package android.os;public class Looper{public static Looper getMainLooper(){return new Looper();}}'
 files['android/os/Handler.java']='''package android.os;import java.util.*;public class Handler{public static List<Runnable> tasks=new ArrayList<>();public Handler(Looper l){}
-public void removeCallbacks(Runnable r){tasks.removeIf(x->x==r);}public void postDelayed(Runnable r,long ms){tasks.add(r);}}'''
+public void post(Runnable r){tasks.add(r);}public void removeCallbacks(Runnable r){tasks.removeIf(x->x==r);}public void postDelayed(Runnable r,long ms){tasks.add(r);}}'''
 files['ls/augment/com/hook/FeatureSettings.java']=files['ls/augment/com/hook/FeatureSettings.java'].replace('static int integer','static void diagnostic(Object c,String k,String v){}static int integer')
 files['ls/augment/com/hook/AugmentModule.java']='package ls.augment.com.hook;class AugmentModule{}'
 files['ls/augment/com/hook/SystemUiAdapter.java']='''package ls.augment.com.hook;import java.lang.reflect.*;class SystemUiAdapter{
@@ -71,9 +71,23 @@ files['android/os/Parcelable.java']='package android.os;public interface Parcela
 files['android/os/Bundle.java']=files['android/os/Bundle.java'].replace('public CharSequence getCharSequence(', 'public android.os.Parcelable[] getParcelableArray(String k){return (android.os.Parcelable[])get(k);}public CharSequence getCharSequence(')
 files['android/app/Person.java']='package android.app;public class Person{public CharSequence getName(){return "Sender";}}'
 files['android/app/Notification.java']=files['android/app/Notification.java'].replace('EXTRA_TITLE="title"','EXTRA_MESSAGES="messages",EXTRA_TITLE="title"').replace('public static class Action','public static class MessagingStyle{public static class Message{public Person getSenderPerson(){return new Person();}public static java.util.List<Message> getMessagesFromBundleArray(android.os.Parcelable[] p){return java.util.List.of(new Message());}}}public static class Action')
-files['android/text/TextUtils.java']=files['android/text/TextUtils.java'].replace('TruncateAt{END}', 'TruncateAt{END,MARQUEE}')
+files['android/text/TextUtils.java']=files['android/text/TextUtils.java'].replace('TruncateAt{END}', 'TruncateAt{END,MIDDLE,MARQUEE}')
 files['android/widget/TextView.java']=files['android/widget/TextView.java'].replace('public void setMaxLines', 'public boolean selected;public int repeats;public void setSelected(boolean v){selected=v;}public void setMarqueeRepeatLimit(int n){repeats=n;}public void setMaxLines')
 files['android/app/Notification.java']=files['android/app/Notification.java'].replace('public Person getSenderPerson()', 'public CharSequence getText(){return "Message body";}public Person getSenderPerson()')
+files['android/view/View.java']=files['android/view/View.java'].replace('public Context getContext()', '''
+public android.content.res.Resources getResources(){return getContext().getResources();}
+public void scrollTo(int x,int y){} public void postOnAnimation(Runnable task){task.run();}
+public int getHeight(){return measured;}public void setForceDarkAllowed(boolean allowed){}
+public Context getContext()''')
+files['android/widget/ImageView.java']=files['android/widget/ImageView.java'].replace('public enum ScaleType', '''
+public void setImageTintList(Object tint){}public void clearColorFilter(){}public void setImageAlpha(int alpha){}
+public enum ScaleType''')
+files['android/widget/TextView.java']=files['android/widget/TextView.java'].replace('public void setMaxLines',
+    'public int length(){return text==null?0:text.length();}public void setMaxLines')
+files['ls/augment/com/GlassIcon.java']='package ls.augment.com;public class GlassIcon extends android.graphics.drawable.Drawable{public GlassIcon copyDirection(){return new GlassIcon();}}'
+files['ls/augment/com/hook/IslandAppearanceHost.java']='''package ls.augment.com.hook;
+class IslandAppearanceHost {static int naturalWidth(java.lang.reflect.Method clamp,Object m,int n,boolean single)throws Exception{
+ return (Integer)clamp.invoke(m,n,single);}}'''
 for name in ['DuoCompactText','IslandCompactWidth','DuoNotificationCards','DuoDownloadPanel','IslandDownloadSource','NativeIslandPanelCompat','IslandPanelGuard','IslandNotificationText','IslandContentPresentation','IslandNotificationArtwork']:
     files['ls/augment/com/hook/'+name+'.java']=(SRC/'hook'/(name+'.java')).read_text(encoding='utf-8')
 files['ls/augment/com/hook/FeatureRuntimeLog.java']='package ls.augment.com.hook;class FeatureRuntimeLog{static void event(String s,String d){}static void state(String a,String b,String c){}static String failure(Throwable e){return e.getClass().getName();}}'
@@ -94,8 +108,70 @@ static Object stamp(android.service.notification.StatusBarNotification s){return
 files['android/view/View.java']=files['android/view/View.java'].replace('VISIBLE=0,GONE=8','VISIBLE=0,INVISIBLE=4,GONE=8').replace('public interface OnClickListener','public interface OnLongClickListener{boolean onLongClick(View v);}public void setOnLongClickListener(OnLongClickListener l){}public void setContentDescription(CharSequence s){}public interface OnClickListener')
 files['ls/augment/com/hook/TestUnifiedCards.java']='''package ls.augment.com.hook;import java.util.*;import android.content.*;import android.os.*;import android.service.notification.*;import ls.augment.com.*;import com.zte.feature.dynamicisland.*;
 public class TestUnifiedCards{static int checks;static void check(boolean b,String s){checks++;if(!b)throw new AssertionError(s);}
+// Stock ordinary hosts may have no fullscreen registry. View insertion and removal are posted.
+public static class Posted {
+ public android.view.View mDynamicIslandContainer=new android.view.View(new Context());
+ final List<DynamicPermanentIsland> visible=new ArrayList<>();
+ int adds,max;
+ public void addPermanentIslandInner(DynamicPermanentIsland card){
+  adds++;Handler.tasks.add(()->{if(!visible.contains(card)){visible.add(card);card.parent=this;max=Math.max(max,visible.size());}});
+ }
+ public void removePermanentIsland(DynamicPermanentIsland card){
+  if(visible.contains(card))Handler.tasks.add(()->Handler.tasks.add(()->{visible.remove(card);card.parent=null;}));
+ }
+ public void updateDynamicWindowHeightParams(boolean on){}
+ public boolean forceNotClick(){return false;}public void onClick(){}public void onLongClick(){}
+ public DynamicPermanentIsland getPermanentIsland(){return visible.isEmpty()?null:visible.get(0);}
+}
+static class ChildPosted extends Posted{}
+static DuoNotificationCards route(Posted host,String key)throws Exception{
+ Context c=new Context();
+ return new DuoNotificationCards(c,TestUnifiedCards.class.getClassLoader(),host,false,()->{},new android.view.View(c),key);
+}
+static void drain(){
+ int count=0;while(!Handler.tasks.isEmpty()){if(++count>150)throw new AssertionError("unbounded entry retry");Handler.tasks.remove(0).run();}
+}
+static void entryCases()throws Exception{
+ String id="ls.augment.com_duo_live_navigation_route";
+ IslandEvent nav=new IslandEvent(id,"navigation",0,10001,1L,1,"前方左转","进入下一条道路","120米",new GlassIcon(),()->{},List.of())
+       .content(Map.of("road","下一条道路","trip","120米")).source("com.autonavi.minimap","ROUTE_CHANNEL_ID");
+ Manager full=new ChildManager();
+ DuoNotificationCards registered=new DuoNotificationCards(new Context(),TestUnifiedCards.class.getClassLoader(),full,true,()->{},null,id);
+ for(int i=0;i<10;i++)check(registered.showEvent(nav,a->{}),"fullscreen navigation update");
+ DynamicPermanentIsland routeView=full.current;
+ check(full.adds==1&&full.mAppIslandList.get(id)==routeView,"fullscreen route must reuse its existing view");
+ check(DuoNotificationCards.navigationCard(full,routeView)&&!DuoNotificationCards.navigationCard(new Manager(),routeView),
+       "only the creating manager can own a navigation view");
+ registered.close();drain();
+ check(full.removes==1&&full.mAppIslandList.isEmpty()&&DuoNotificationCards.navigationCard(full,routeView),
+       "posted removal must retain just the weak ownership record");
+ for(boolean attached:new boolean[]{false,true}){
+  Posted host=new ChildPosted();
+  DuoNotificationCards old=route(host,id);
+  check(old.showEvent(nav,a->{}),"ordinary navigation without a fullscreen registry");
+  if(attached)drain();
+  old.close();
+  DuoNotificationCards latest=route(host,id);
+  for(int i=0;i<8;i++)check(latest.showEvent(nav,a->{}),"same-route update");
+  drain();
+  check(host.visible.equals(List.of(SystemUiAdapter.field(latest,"island"))),"stale navigation after early withdrawal");
+  check(host.max==1&&host.adds<=2,"same route animated twice");
+  DuoNotificationCards other=route(host,id+"_other");
+  check(other.showEvent(nav,a->{}),"independent activity");drain();
+  check(host.visible.size()==2,"different source lost its own slot");
+  latest.close();other.close();drain();check(host.visible.isEmpty(),"retired navigation still attached");
+  check(((Set<?>)SystemUiAdapter.field(old,"hosts")).isEmpty(),"closed hosts still retained");
+ }
+ Posted host=new Posted();
+ for(int i=0;i<24;i++){DuoNotificationCards card=route(host,id);card.showEvent(nav,a->{});card.close();}
+ drain();check(host.visible.isEmpty(),"withdrawal burst resurrected navigation");
+ DuoNotificationCards probe=route(host,id);probe.close();check(((Set<?>)SystemUiAdapter.field(probe,"hosts")).isEmpty(),"withdrawn hosts retained");
+ try{new DuoNotificationCards(new Context(),TestUnifiedCards.class.getClassLoader(),host,true,()->{},null);
+  throw new AssertionError("ordinary host cannot substitute for fullscreen");}catch(ReflectiveOperationException expected){}
+}
 public static void main(String[] args)throws Exception{
 DuoNotificationCards.install(new AugmentModule(),TestUnifiedCards.class.getClassLoader());
+entryCases();
 android.widget.TextView label=new android.widget.TextView(new Context());DuoCompactText format=new DuoCompactText(label);
 label.width=40;format.bind("manual.pdf","62%");check("62%".equals(label.getText()),"narrow layout keeps metric");
 label.width=180;format.bind("manual.pdf","62%");check("manual.pdf  62%".equals(label.getText()),"wide layout includes name");
@@ -188,7 +264,7 @@ for shape in ['old','new','identity_flags']:
     variant=dict(files)
     init='public void initIsland(String a,String b,'+('Intent i,' if shape=='new' else '')+'String c,int d){}'
     if shape=='identity_flags':
-        init='public void initIsland(String sender,String id,String original,Intent intent,String action,int style,boolean fullscreen,boolean keyguard){if(!"ls.augment.com".equals(sender)||!"ls.augment.com_duo_notification".equals(id)||!"duo_notification".equals(original)||intent!=null||action!=null||style!=1||fullscreen||keyguard)throw new AssertionError("identity/visibility flags changed");}'
+        init='public void initIsland(String sender,String id,String original,Intent intent,String action,int style,boolean fullscreen,boolean keyguard){if(!"ls.augment.com".equals(sender)||!java.util.Set.of("ls.augment.com_duo_notification","ls.augment.com_duo_live_navigation_route","ls.augment.com_duo_live_navigation_route_other").contains(id)||!"duo_notification".equals(original)||intent!=null||action!=null||style!=1||fullscreen||keyguard)throw new AssertionError("identity/visibility flags changed");}'
     variant['com/zte/feature/dynamicisland/RemoteViewIsland.java']='''package com.zte.feature.dynamicisland;import android.content.*;import android.view.*;
 class IslandParent extends DynamicPermanentIsland{public IslandParent(Context c){super(c);}'''+init+'''
 DynamicPermanentIsland panel;public void setPanelIsland(DynamicPermanentIsland p){panel=p;}public DynamicPermanentIsland getPanelIsland(){return panel;}public void setSmallIsland(View v){}public boolean handleIslandClick(){return false;}}

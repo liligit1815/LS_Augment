@@ -41,14 +41,16 @@ files = {
  static int started,closed;MagicIslandScenes(Object...args){}void start(){started++;}void close(){closed++;}void refresh(){}}''',
     'ls/augment/com/hook/NativeIslandMusicRecovery.java':'package ls.augment.com.hook;class NativeIslandMusicRecovery{NativeIslandMusicRecovery(Object...a){}void start(){}void close(){}}',
     'ls/augment/com/hook/FeatureRuntimeLog.java':'package ls.augment.com.hook;class FeatureRuntimeLog{static void state(String a,String b,String c){}}',
+    'ls/augment/com/hook/HookTelemetry.java':'package ls.augment.com.hook;class HookTelemetry{static void event(String area,String code){}}',
     'ls/augment/com/hook/FeatureSettings.java':'package ls.augment.com.hook;class FeatureSettings{static boolean on=true;static boolean enabled(Object c,String k){return on;}static void diagnostic(Object c,String k,String v){}}',
     'ls/augment/com/SystemUiOptions.java':'package ls.augment.com;public class SystemUiOptions{public static String ISLAND="duo";}',
     'ls/augment/com/DuoIslandPolicy.java':'package ls.augment.com;public class DuoIslandPolicy{public static String CAPABILITY="host";}',
     'ls/augment/com/BuildConfig.java':'package ls.augment.com;public class BuildConfig{public static int VERSION_CODE=1;}',
     'ls/augment/com/hook/NativeIslandSettingsHook.java':'package ls.augment.com.hook;class NativeIslandSettingsHook{static boolean nativeEnabled(Object c,boolean fallback){return fallback;}static void synchronize(Object c,boolean on){if(on){android.provider.Settings.System.function=1;android.provider.Settings.System.enabled=1;}}}',
-    'ls/augment/com/hook/IslandLiveScenes.java':'package ls.augment.com.hook;class IslandLiveScenes{IslandLiveScenes(Object...a){}void start(){}void close(){}}',
+    'ls/augment/com/hook/IslandLiveScenes.java':'package ls.augment.com.hook;class IslandLiveScenes{static int failures,starts,closes;IslandLiveScenes(Object...a){}void start(){starts++;}void close(){closes++;}static void unavailable(Object c,String reason){failures++;}}',
+    'ls/augment/com/hook/IslandAppearanceHost.java':'package ls.augment.com.hook;class IslandAppearanceHost{IslandAppearanceHost(Object m,Object v)throws ReflectiveOperationException{} void close(){}void configure(){}}',
     'ls/augment/com/hook/IslandNativeSurface.java':'package ls.augment.com.hook;class IslandNativeSurface{IslandNativeSurface(Object...a){}void start(){}void refresh(){}void close(){}}',
-    'ls/augment/com/hook/DuoNotificationCards.java':'package ls.augment.com.hook;class DuoNotificationCards{Runnable panelChanged;DuoNotificationCards(Object...args){}void close(){}}',
+    'ls/augment/com/hook/DuoNotificationCards.java':'package ls.augment.com.hook;class DuoNotificationCards{static int misses,calls;Runnable panelChanged;DuoNotificationCards(Object...args){calls++;if(misses>0){misses--;throw new IllegalStateException("window_not_ready");}}void close(){}}',
     'ls/augment/com/MagicIslandPolicy.java':'package ls.augment.com;public class MagicIslandPolicy{public static String CAPABILITY="magic";}',
     'com/zte/base/Feature.java': '''package com.zte.base;public class Feature{public static Feature current;
  public Object mDynamicIslandManager;public boolean mEnabled;public boolean enabled(){return mEnabled;}public static Feature get(String key){return current;}}''',
@@ -63,8 +65,13 @@ public class TestNativeSelection {
  static Object nativeFeature,initializedManager;static TestNativeSelection nativeOwner;
  static WeakReference<View> keyguardView=new WeakReference<>(new View());
  final android.content.Context context=new android.content.Context();final ClassLoader loader=getClass().getClassLoader();final View phone=new View();
- NativeIslandFullscreen nativeFullscreen;NativeIslandScenes nativeScenes;MagicIslandScenes magicScenes;NativeIslandMusicRecovery musicRecovery;DuoNotificationCards notificationCards;IslandLiveScenes liveScenes;IslandNativeSurface nativeSurface;Runnable panelChanged;final Runnable longClick=()->{},click=()->{};boolean nativeRequested,nativeSelected;
- View waitingNativeRoot;View.OnAttachStateChangeListener nativeAttach;String diagnostic;
+ IslandAppearanceHost appearanceHost;NativeIslandFullscreen nativeFullscreen;NativeIslandScenes nativeScenes;MagicIslandScenes magicScenes;NativeIslandMusicRecovery musicRecovery;DuoNotificationCards notificationCards;IslandLiveScenes liveScenes;IslandNativeSurface nativeSurface;Runnable panelChanged;final Runnable longClick=()->{},click=()->{};boolean nativeRequested,nativeSelected;
+ boolean acquired;int releases;
+ void release(){
+  check(notificationCards==null&&nativeScenes==null&&magicScenes==null,"retire fallback before installing native cards");
+  acquired=false;releases++;
+ }
+ Runnable retryCards;View waitingNativeRoot;View.OnAttachStateChangeListener nativeAttach;String diagnostic;
  // TIMEOUT
  static class Permanent {
   public View mDynamicIslandRoot,mDynamicIslandPanelRoot,mDynamicIslandTouchHelper,mStickyAnimationView;
@@ -76,7 +83,7 @@ public class TestNativeSelection {
  static class Child extends Permanent{}
  static class Missing {public View mDynamicIslandRoot;}
  static class Manager {
-  public Object mPermanentIslandManager;public boolean mDynamicIslandEnable;public int init,registered,phoneCalls,keyguardCalls;
+  public Context mContext=new Context();public Object mPermanentIslandManager;public boolean mDynamicIslandEnable;public int init,registered,phoneCalls,keyguardCalls;
   public void initDynamicIsland(){init++;Permanent p=(Permanent)mPermanentIslandManager;p.mDynamicIslandRoot=new View();p.mDynamicIslandPanelRoot=new View();p.mDynamicIslandTouchHelper=new View();p.mStickyAnimationView=new View();}
   public void registerConfigChangeListener(){registered++;}public void initSystemIconContainer(View v){phoneCalls++;}
   public void initKeyguardSystemIconContainer(View v){keyguardCalls++;}
@@ -87,7 +94,7 @@ public class TestNativeSelection {
  static boolean set(Object owner,String name,Object value){try{Field f=owner.getClass().getDeclaredField(name);f.setAccessible(true);f.set(owner,value);return true;}catch(Exception e){return false;}}
  static Object call(Object owner,String name,Object...args)throws Exception{for(Class<?> c=owner.getClass();c!=null;c=c.getSuperclass())for(Method m:c.getDeclaredMethods())if(m.getName().equals(name)&&m.getParameterCount()==args.length){m.setAccessible(true);return m.invoke(owner,args);}throw new NoSuchMethodException(name);}
  Object invokeStatic(String cls,String name,Class<?>[] types,Object...args)throws Exception{return Class.forName(cls).getMethod(name,types).invoke(null,args);}
- void report(String value){diagnostic=value;}static String cause(Exception e){return e.toString();}
+ void report(String value){diagnostic=value;}static String cause(Throwable e){return e.toString();}
  // METHODS
  static Manager setup(Object pm,boolean full){baselineKnown=false;baselineFeature=false;nativeOwner=null;nativeFeature=null;initializedManager=null;MAIN.immediate.clear();MAIN.delayed.clear();
   com.zte.tools.AppTools.ZTE_FEATURE_LIVE_ISLAND_FULL_SCREEN=full;Feature.current=new Feature();Manager m=new Manager();m.mPermanentIslandManager=pm;Feature.current.mDynamicIslandManager=m;return m;}
@@ -121,12 +128,35 @@ public class TestNativeSelection {
   check(h.nativeSelected&&m.mDynamicIslandEnable&&p.mDynamicIslandFuncEnable,"unified master did not enable the native backend");h.selectNative(false);
   p=new Permanent();m=setup(p,true);android.provider.Settings.System.function=1;android.provider.Settings.System.enabled=0;h=new TestNativeSelection();h.selectNative(true);attach(p);
   check(h.nativeSelected&&p.settings&&h.magicScenes!=null,"modern selection incorrectly depends on old switch");h.selectNative(false);
+  int starts=IslandLiveScenes.starts,failures=IslandLiveScenes.failures;
+  p=new Permanent();m=setup(p,false);h=new TestNativeSelection();
+  DuoNotificationCards.misses=2;h.selectNative(true);p.mDynamicIslandRoot.attach();MAIN.drain();
+  check(h.nativeSelected&&h.liveScenes==null&&IslandLiveScenes.failures>failures,"dependent scenes cannot stay waiting after host detection failed");
+  int probes=DuoNotificationCards.calls;
+  DuoNotificationCards.misses=0;h.selectNative(true);h.selectNative(true);MAIN.drain();
+  check(h.liveScenes!=null&&IslandLiveScenes.starts==starts+1&&DuoNotificationCards.calls==probes+1,"ready host did not recover exactly once");
+  check(m.init==1&&m.registered==1,"capability retry reinitialized the OEM host");
+  h.selectNative(false);
+  p=new Permanent();m=setup(p,false);h=new TestNativeSelection();DuoNotificationCards.misses=1;
+  h.selectNative(true);p.mDynamicIslandRoot.attach();MAIN.drain();
+  check(h.liveScenes!=null,"transient initialization failure did not recover after attachment");h.selectNative(false);
+  p=new Permanent();m=setup(p,false);h=new TestNativeSelection();DuoNotificationCards.misses=1;
+  m.initDynamicIsland();p.mDynamicIslandRoot.attach();h.selectNative(true);h.selectNative(false);MAIN.drain();
+  check(h.liveScenes==null&&h.notificationCards==null,"late retry resurrected a closed host");
+  p=new Permanent();m=setup(p,false);h=new TestNativeSelection();h.acquired=true;
+  h.selectNative(true);check(h.acquired&&h.releases==0,"release before real window attached");
+  p.mDynamicIslandRoot.attach();MAIN.drain();h.selectNative(true);
+  check(!h.acquired&&h.releases==1&&h.nativeSelected&&h.liveScenes!=null,"fallback and active native owners overlap");
+  h.selectNative(false);
+  m=setup(new Missing(),false);h=new TestNativeSelection();h.acquired=true;h.selectNative(true);
+  check(h.acquired&&h.releases==0&&!h.nativeSelected,"unsupported engine unexpectedly released fallback");
   System.out.println("PASS production native selection: "+checks+" assertions; legacy/fullscreen/inherited/missing, both windows, wake, cancel, timeout, repeat and rollback");
  }
 }'''
 harness = harness.replace('// TIMEOUT', member('    private final Runnable nativeAttachTimeout=') + ';')
 harness = harness.replace('// METHODS', '\n'.join(member(marker) for marker in (
     '    private static void rememberBaseline(', '    void selectNative(',
+    '    private void attachCards(', '    private void cancelCardRetry(', '    private void cardsUnavailable(',
     '    private void awaitNativeWindow(', '    private void cancelNativeWait(')))
 files['ls/augment/com/hook/TestNativeSelection.java'] = harness
 with tempfile.TemporaryDirectory(prefix='lsa-native-selection-') as directory:

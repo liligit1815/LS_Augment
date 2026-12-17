@@ -148,14 +148,30 @@ final class NativeIslandScenes {
                 if (hold != null) {
                     module.registerFeatureHook(module.prepareFeatureHook(hold, "rm.ui.native_scene.prepare_long_click", false).intercept(chain -> {
                         NativeIslandScenes owner = selected;
-                        if(owner!=null&&chain.getThisObject()==owner.permanent&&owner.usable()){
-                            Object island=call(owner.permanent,"getPermanentIsland");
-                            if(island!=null&&NativeIslandSceneOptions.id(island.getClass())!=null&&owner.completedPanel(island)!=null
-                                    &&!Boolean.TRUE.equals(field(owner.permanent,"mOnKeyguard"))
-                                    &&call(island,"createIntent") instanceof Intent){
-                                sourceClick.set(true);
-                                try{click.invoke(owner.permanent);}finally{sourceClick.remove();}
-                                return null;
+                        if (owner != null && chain.getThisObject() == owner.permanent && owner.usable()) {
+                            Object island = call(owner.permanent, "getPermanentIsland");
+                            String scene = island == null ? null : NativeIslandSceneOptions.id(island.getClass());
+                            boolean nativeSource;
+                            if ("media".equals(scene) && island == owner.media && owner.mediaBridge != null
+                                    && owner.enhancing("media")) {
+                                NativeIslandMedia.OpenResult result = owner.openMediaSource(island);
+                                if (result == NativeIslandMedia.OpenResult.HANDLED) return null;
+                                nativeSource = result == NativeIslandMedia.OpenResult.OEM;
+                            } else {
+                                nativeSource = scene != null && Boolean.FALSE.equals(field(owner.permanent, "mOnKeyguard"))
+                                        && owner.completedPanel(island) != null;
+                            }
+                            if (nativeSource) {
+                                Object source = null;
+                                try { source = call(island, "createIntent"); }
+                                catch (ReflectiveOperationException | RuntimeException unavailable) {
+                                    owner.report("panel_source_unavailable:" + reason(unavailable));
+                                }
+                                if (source instanceof Intent) {
+                                    sourceClick.set(true);
+                                    try { click.invoke(owner.permanent); } finally { sourceClick.remove(); }
+                                    return null;
+                                }
                             }
                         }
                         if (owner != null && !owner.preparePanelExpansion(chain.getThisObject())) return null;
@@ -220,6 +236,38 @@ final class NativeIslandScenes {
         return count;
     }
     private static final ThreadLocal<Boolean> sourceClick=ThreadLocal.withInitial(()->false);
+
+    private NativeIslandMedia.OpenResult openMediaSource(Object island) {
+        // Older ordinary windows have no mDynamicPanelClosing. Their other gates still apply.
+        String missing = null;
+        Class<?> managerType = permanent.getClass();
+        if (NativeIslandSceneContract.field(managerType, "mDynamicPermanentContainer", ViewGroup.class) == null)
+            missing = "mDynamicPermanentContainer";
+        else if (NativeIslandSceneContract.field(island.getClass(), "mCurState", int.class) == null)
+            missing = "mCurState";
+        else if (visibleState == null || !Modifier.isStatic(visibleState.getModifiers()))
+            missing = "isVisibleState";
+        if (missing == null) {
+            for (String flag : new String[]{"mOnKeyguard", "mDynamicPanelShowing", "mAnimProcessing", "mPriorityProcessing"}) {
+                if (NativeIslandSceneContract.field(managerType, flag, boolean.class) == null) { missing = flag; break; }
+                if (Boolean.TRUE.equals(field(permanent, flag))) return NativeIslandMedia.OpenResult.HANDLED;
+            }
+        }
+        if (missing != null) {
+            report("media_source_contract_missing:" + missing);
+            return NativeIslandMedia.OpenResult.EXPAND;
+        }
+        if (!(field(permanent, "mDynamicPermanentContainer") instanceof ViewGroup)
+                || Boolean.TRUE.equals(field(permanent, "mDynamicPanelClosing"))) return NativeIslandMedia.OpenResult.HANDLED;
+        try {
+            if (!Boolean.TRUE.equals(visibleState.invoke(null, field(island, "mCurState"))))
+                return NativeIslandMedia.OpenResult.HANDLED;
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            report("media_source_contract_missing:isVisibleState:" + reason(unavailable));
+            return NativeIslandMedia.OpenResult.EXPAND;
+        }
+        return mediaBridge.openSource();
+    }
 
     // Lint reads the module APK's manifest. These calls run under the SystemUI host UID checked below.
     @android.annotation.SuppressLint("MissingPermission")

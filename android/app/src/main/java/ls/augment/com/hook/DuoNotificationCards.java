@@ -31,6 +31,12 @@ final class DuoNotificationCards {
     // SystemUI process-owned host; close retires callbacks after native removal completes.
     //noinspection StaticFieldLeak
     private static final java.util.Set<DuoNotificationCards> hosts=java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    // Removal can reach the OEM polling hook after close(). Keep only weak identity for that handoff.
+    private static final Map<View,WeakReference<Object>> navigation=new WeakHashMap<>();
+    static boolean navigationCard(Object manager,Object card){
+        WeakReference<Object> owner=navigation.get(card);
+        return owner!=null&&owner.get()==manager;
+    }
     private final String id;
     private static DuoNotificationCards forManager(Object manager){
         for(DuoNotificationCards host:hosts)if(host.manager==manager&&host.selected())return host;return null;
@@ -85,6 +91,9 @@ final class DuoNotificationCards {
     private DuoDownloadPanel download;
     private int height;
     private boolean closed,published;
+    private View pendingAdd;
+    private final Runnable retryAdd=this::retryAdd;
+    private int waitingFrames;
     private final IslandFrameProof frames=new IslandFrameProof();
     private final Runnable pulse=this::pulse;
     private final Map<View,Retired> retiring=new IdentityHashMap<>();
@@ -183,7 +192,8 @@ final class DuoNotificationCards {
                 :MagicIslandScenes.exact(manager.getClass(),"addPermanentIslandInner",void.class,base);
         remove=fullscreen?MagicIslandScenes.exact(manager.getClass(),"handleRemoveIsland",void.class,String.class)
                 :MagicIslandScenes.exact(manager.getClass(),"removePermanentIsland",void.class,base);
-        panelHeight=MagicIslandScenes.exact(manager.getClass(),"updatePanelHeight",void.class,View.class);
+        // Only the separate fullscreen window uses this method and the native app registry.
+        panelHeight=fullscreen?MagicIslandScenes.exact(manager.getClass(),"updatePanelHeight",void.class,View.class):null;
         if(!fullscreen){
             MagicIslandScenes.exact(manager.getClass(),"updateDynamicWindowHeightParams",void.class,boolean.class);
             MagicIslandScenes.typed(manager.getClass(),"mDynamicIslandContainer",View.class);
@@ -194,12 +204,13 @@ final class DuoNotificationCards {
         }
         MagicIslandScenes.exact(type,"setPanelIsland",void.class,base);
         MagicIslandScenes.exact(type,"setSmallIsland",void.class,View.class);
-        MagicIslandScenes.exact(type,"handleIslandClick",boolean.class);
+        if(fullscreen)MagicIslandScenes.exact(type,"handleIslandClick",boolean.class);
         MagicIslandScenes.exact(manager.getClass(),"forceNotClick",boolean.class);
         MagicIslandScenes.exact(manager.getClass(),"onClick",void.class);
         MagicIslandScenes.exact(manager.getClass(),"onLongClick",void.class);
         MagicIslandScenes.exact(manager.getClass(),"getPermanentIsland",base);
-        registry=(Map<String,Object>)MagicIslandScenes.typed(manager.getClass(),"mAppIslandList",Map.class).get(manager);
+        registry=fullscreen?(Map<String,Object>)MagicIslandScenes.typed(manager.getClass(),"mAppIslandList",Map.class).get(manager):null;
+        if(fullscreen&&registry==null)throw new IllegalStateException("app_island_registry_missing");
         Method beat=null;
         if(fullscreen)try{beat=MagicIslandScenes.exact(manager.getClass(),"handleIslandHeartBeat",void.class,String.class);}
         catch(NoSuchMethodException older){/* The older application-card engine has no heartbeat protocol. */}
@@ -295,6 +306,7 @@ final class DuoNotificationCards {
             IslandContentPresentation display=IslandContentPresentation.event(context,event);
             create(true);
             boolean navigation = "navigation".equals(event.scene);
+            if(navigation&&fullscreen)DuoNotificationCards.navigation.put(island,new WeakReference<>(manager));
             compactText.navigation(navigation);
             compactText.bind(display.compact,IslandContentPresentation.compactMetric(event.compact,display.compact,event.progress));
             if (navigation && event.icon instanceof ls.augment.com.GlassIcon && event.contentFields.containsKey("road")) {
@@ -378,7 +390,7 @@ final class DuoNotificationCards {
             if(registry.get(id)!=island){hide();return;}
             panelHeight.invoke(manager,panel);
         }else{
-            if(island.getParent()==null)add.invoke(manager,island);
+            if(waitingFrames==0)mountOrdinary();
             if(expanded()&&!Boolean.TRUE.equals(field(manager,"mAnimProcessing"))){
                 View container=(View)field(manager,"mDynamicIslandContainer");
                 ViewGroup.LayoutParams params=container.getLayoutParams();
@@ -387,6 +399,43 @@ final class DuoNotificationCards {
         }
         MAIN.removeCallbacks(pulse);
         if(fullscreen&&heartbeat!=null){heartbeat.invoke(manager,id);MAIN.postDelayed(pulse,2000);}
+    }
+    private boolean retiringSameCard(){
+        for(DuoNotificationCards host:hosts){
+            if(host.manager!=manager||!host.id.equals(id))continue;
+            for(Map.Entry<View,Retired> retired:host.retiring.entrySet()){
+                View old=retired.getKey(),oldPanel=retired.getValue().panel;
+                if(old==host.pendingAdd||old.getParent()!=null||oldPanel!=null&&oldPanel.getParent()!=null)return true;
+            }
+        }
+        return false;
+    }
+    private void mountOrdinary()throws Exception{
+        if(closed||island==null||island==pendingAdd||island.getParent()!=null)return;
+        // A replacement has a different View but the same scene ID. Wait only for that ID.
+        if(retiringSameCard()){
+            if(++waitingFrames<=250){MAIN.postDelayed(retryAdd,16);return;}
+            throw new IllegalStateException("previous_card_still_attached");
+        }
+        waitingFrames=0;
+        View target=island;
+        pendingAdd=target;
+        try{add.invoke(manager,target);}
+        catch(Exception failure){pendingAdd=null;throw failure;}
+        if(target.getParent()!=null){pendingAdd=null;return;}
+        // addPermanentIslandInner posts the actual insertion. A removal before insertion
+        // is ignored by the OEM membership check, so retire it after the queued work.
+        MAIN.post(()->{
+            if(pendingAdd!=target)return;
+            pendingAdd=null;
+            if(target==island)return;
+            try{if(target.getParent()!=null)remove.invoke(manager,target);}
+            catch(Exception failure){FeatureSettings.diagnostic(context,"ls_augment_duo_notification_cards","late_remove_failed:"+failure.getClass().getSimpleName());}
+            reap();
+        });
+    }
+    private void retryAdd(){
+        try{mountOrdinary();}catch(Exception failure){failed(failure);}
     }
     private void pulse(){
         if(closed||!published||registry.get(id)!=island)return;
@@ -468,11 +517,13 @@ final class DuoNotificationCards {
         frames.clear();
         IslandPanelInteraction.release(this);
         MAIN.removeCallbacks(pulse);
+        MAIN.removeCallbacks(retryAdd);waitingFrames=0;
         View old=island;
         IslandPanelGuard.withdrawing(manager,old);
         OrdinaryClose state = ordinaryCards.get(old);
         if (state != null) state.withdrawing = true;
         if(old!=null)try{if(fullscreen){if(registry.get(id)==old)remove.invoke(manager,id);}
+            else if(old==pendingAdd){old.setAlpha(0f);}
             else if (state == null || !expanded() || (!state.closing && !Boolean.TRUE.equals(field(manager,"mDynamicPanelClosing"))))
                 remove.invoke(manager,old);}
         catch(Exception failure){FeatureSettings.diagnostic(context,"ls_augment_duo_notification_cards","remove_failed:"+failure.getClass().getSimpleName());}
@@ -484,7 +535,7 @@ final class DuoNotificationCards {
         MAIN.removeCallbacks(reap);
         for(View view:new ArrayList<>(retiring.keySet())){
             Retired old=retiring.get(view);
-            if(view.getParent()==null&&(old.panel==null||old.panel.getParent()==null)){
+            if(view!=pendingAdd&&view.getParent()==null&&(old.panel==null||old.panel.getParent()==null)){
                 if(old.content!=null)old.content.clear();retiring.remove(view);
             }
         }

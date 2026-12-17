@@ -93,10 +93,16 @@ class AugmentModule {
 }'''
 files['ls/augment/com/hook/FeatureRuntimeLog.java'] = '''package ls.augment.com.hook;
 class FeatureRuntimeLog {static void event(String s,String d){}static String failure(Throwable e){return e.toString();}}'''
+files['ls/augment/com/hook/NativeIslandMedia.java']='''package ls.augment.com.hook;
+class NativeIslandMedia {
+ boolean available=true;int submissions;
+ enum OpenResult { HANDLED, OEM, EXPAND }
+ OpenResult openSource(){if(!available)return OpenResult.OEM;submissions++;return OpenResult.HANDLED;}
+}'''
 files['ls/augment/com/hook/DuoNotificationCards.java']='package ls.augment.com.hook;class DuoNotificationCards{static Object selected;static int opens;static boolean expandOrdinarySelection(Object m){if(selected!=m)return false;opens++;return true;}}'
 source = (SOURCE / 'NativeIslandScenes.java').read_text('utf-8')
 methods = '\n'.join(fixture.method(source, marker) for marker in (
-    'private static int installPanelClicks(', 'private boolean tryOpenCallScreen(', 'private boolean preparePanelExpansion(', 'private void closeOrdinaryPanel('))
+    'private static int installPanelClicks(', 'private NativeIslandMedia.OpenResult openMediaSource(', 'private boolean tryOpenCallScreen(', 'private boolean preparePanelExpansion(', 'private void closeOrdinaryPanel('))
 methods += '\n'+source[source.index('    private static final java.util.regex.Pattern CALL_TIMER'):source.index('    private static void installCallText')]
 files['ls/augment/com/hook/NativeIslandScenes.java'] = '''package ls.augment.com.hook;
 import java.lang.reflect.*;import android.view.*;import android.Manifest;import android.content.Intent;import android.content.pm.PackageManager;import android.telecom.TelecomManager;import ls.augment.com.NativeIslandSceneOptions;import static ls.augment.com.hook.SystemUiAdapter.*;
@@ -106,6 +112,8 @@ class NativeIslandScenes {
  final android.content.Context context=new android.content.Context();final Object permanent;final Method visibleState;Object completed;boolean enabled=true,closed;int changed;String diagnostic;
  NativeIslandScenes(com.zte.feature.dynamicisland.PermanentIslandManager m)throws Exception{
   permanent=m;completed=m.selected;visibleState=m.selected.getClass().getMethod("visible",int.class);selected=this;}
+ Object media; NativeIslandMedia mediaBridge=new NativeIslandMedia();
+ boolean enhancing(String scene){return enabled&&scene.equals("media");}
  boolean usable(){return selected==this&&enabled&&!closed;}
  View completedPanel(Object island){return island==completed&&enabled?(View)field(island,"panel"):null;}
  void scheduleChanged(){if(!closed)changed++;}void report(String s){diagnostic=s;}
@@ -176,6 +184,55 @@ public class TestNativePanelEntry {
  }
  public static void main(String[] args)throws Throwable {
   checkCallFallback();
+  for(boolean complete:new boolean[]{true,false}){
+   Fixture player=new Fixture();
+   player.scenes.media=player.manager.selected=new com.zte.feature.dynamicisland.islands.MediaIsland(){};
+   player.scenes.completed=complete?player.scenes.media:null;
+   player.module.run(player.manager,"onLongClick");
+   check(player.scenes.mediaBridge.submissions==1&&player.manager.opens==0&&player.manager.originalClicks==0,
+     "ordinary media long press must send its real session activity even if createIntent is null");
+   if(complete){player.click();check(player.manager.opens==1&&player.scenes.mediaBridge.submissions==1,"tap must still expand");}
+  }
+  for(String block:new String[]{"locked","hidden","animating","closing","priority","other","off","closed","detached"}){
+   Fixture player=new Fixture();
+   player.scenes.media=player.manager.selected=new com.zte.feature.dynamicisland.islands.MediaIsland();
+   player.scenes.completed=player.scenes.media;
+   switch(block){
+    case "locked":player.manager.mOnKeyguard=true;break;
+    case "hidden":player.manager.selected.mCurState=0;break;
+    case "animating":player.manager.mAnimProcessing=true;break;
+    case "closing":player.manager.mDynamicPanelClosing=true;break;
+    case "priority":player.manager.mPriorityProcessing=true;break;
+    case "other":player.manager.selected=new com.zte.feature.dynamicisland.islands.MediaIsland();break;
+    case "closed":player.scenes.closed=true;break;
+    case "off":player.scenes.enabled=false;break;
+    case "detached":player.manager.mDynamicPermanentContainer=null;break;
+   }
+   player.module.run(player.manager,"onLongClick");
+   check(player.scenes.mediaBridge.submissions==0,"media long press must recheck "+block);
+  }
+  for(SceneManager unexpected:new SceneManager[]{
+      new SceneManager(){public String mDynamicPermanentContainer="unknown";},
+      new SceneManager(){public int mOnKeyguard=1;}}){
+   AugmentModule hooks=new AugmentModule();NativeIslandScenes.install(hooks);
+   NativeIslandScenes owner=new NativeIslandScenes(unexpected);
+   owner.media=owner.completed=unexpected.selected=new com.zte.feature.dynamicisland.islands.MediaIsland();
+   hooks.run(unexpected,"onLongClick");
+   check(unexpected.opens==1&&owner.mediaBridge.submissions==0,"unknown field signature must retain OEM long press");
+   check(owner.diagnostic!=null&&owner.diagnostic.contains("media_source_contract"),"missing field was not diagnosed");
+  }
+  Fixture launcher=new Fixture();
+  launcher.scenes.media=launcher.manager.selected=new com.zte.feature.dynamicisland.islands.MediaIsland(){
+   public Intent createIntent(){return new Intent();}
+  };
+  launcher.scenes.completed=null;launcher.scenes.mediaBridge.available=false;
+  launcher.module.run(launcher.manager,"onLongClick");
+  check(launcher.manager.originalClicks==1&&launcher.manager.opens==0,"verified native launcher must not depend on panel buttons");
+  Fixture missing=new Fixture();
+  missing.scenes.media=missing.manager.selected=new com.zte.feature.dynamicisland.islands.MediaIsland();
+  missing.scenes.completed=missing.scenes.media;missing.scenes.mediaBridge.available=false;
+  missing.module.run(missing.manager,"onLongClick");
+  check(missing.manager.opens==1&&missing.scenes.mediaBridge.submissions==0,"unavailable source falls back to native panel");
   check("00:26".equals(NativeIslandScenes.callTimer("00:26 callState: 3")),"compact phone text leaked callState");
   check("1:02:59".equals(NativeIslandScenes.callTimer("1:02:59  callState: 12")),"hour-long call truncated");
   for(String label:new String[]{"00:26","00:26 来电","联系人 callState: 3","01:99 callState: 3","正在通话", ""})

@@ -1,5 +1,6 @@
 package ls.augment.com.hook;
 
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.ComponentName;
 import android.content.res.ColorStateList;
@@ -51,7 +52,7 @@ final class NativeIslandMedia implements AutoCloseable {
     private Method userSessions;
     private MediaController controller;
     private int boundUser = -1;
-    private boolean closed, seekOwned, scrubbing, shown;
+    private boolean closed, seekOwned, scrubbing, shown, adding, removing;
     private Object lastData;
     private String lastPackage;
     private Boolean lastPlaying;
@@ -243,8 +244,12 @@ final class NativeIslandMedia implements AutoCloseable {
             if (!foregroundKnown || pkg.equals(foreground)) remove();
             else if (playing) {
                 call(permanent, "removeMediaIsland", false, 0);
-                if (!Boolean.TRUE.equals(call(permanent, "isIslandExist", island))) call(permanent, "addPermanentIslandInner", island);
                 shown = true;
+                if (!adding && !removing && !Boolean.TRUE.equals(call(permanent, "isIslandExist", island))) {
+                    call(permanent, "addPermanentIslandInner", island);
+                    adding = true;
+                    main.post(this::finishAdd);
+                }
             } else if (shown && !panel.isAttachedToWindow()) call(permanent, "removeMediaIsland", true, 3000);
             updateProgress();
             report("session;pkg=" + pkg + ";playing=" + playing + ";foreground=" + (foregroundKnown ? foreground : "unknown")
@@ -336,6 +341,65 @@ final class NativeIslandMedia implements AutoCloseable {
                 && boundUser == user.getAsInt() && controller.getPlaybackState() != null;
     }
 
+    enum OpenResult { HANDLED, OEM, EXPAND }
+
+    /** A compact media card can be actionable before the panel buttons have finished binding. */
+    OpenResult openSource() {
+        try {
+            MediaController current = controller;
+            Context context = (Context) field(island, "mCurrentUserContext");
+            if (context == null || !IslandMediaSource.interactive(context)) return OpenResult.HANDLED;
+            if (!matchesCard(current)) return rejectedSource();
+            PendingIntent intent = current.getSessionActivity();
+            boolean session = intent != null;
+            Method click = null;
+            if (!session) {
+                click = NativeIslandSceneContract.method(dataClass, "getClickIntent", PendingIntent.class);
+                if (click != null && !Modifier.isStatic(click.getModifiers()) && !Modifier.isAbstract(click.getModifiers()))
+                    intent = (PendingIntent) click.invoke(lastData);
+            }
+            if (intent == null) {
+                HookTelemetry.event("ISLAND", "media_source_missing");
+                return OpenResult.OEM;
+            }
+            if (!IslandMediaSource.trusted(context, intent, current.getPackageName(), boundUser)) return rejectedSource();
+            // The active session or its PendingIntent can change during these Binder calls.
+            MediaController live = null;
+            for (MediaController candidate : activeSessions(boundUser)) {
+                if (candidate == null || !current.getSessionToken().equals(candidate.getSessionToken())) continue;
+                if (live != null || !current.getPackageName().equals(candidate.getPackageName())) return rejectedSource();
+                live = candidate;
+            }
+            if (live == null || live.getPlaybackState() == null || !matchesCard(current)
+                    || !intent.equals(session ? live.getSessionActivity() : click.invoke(lastData))) return rejectedSource();
+            if (!IslandMediaSource.interactive(context)) return OpenResult.HANDLED;
+            // forceNotClick writes the native timestamp. Only consume it on our own send path.
+            if (Boolean.TRUE.equals(call(permanent, "forceNotClick"))) return OpenResult.HANDLED;
+            IslandMediaSource.submit(context, intent, session);
+            return OpenResult.HANDLED;
+        } catch (Exception | LinkageError failure) {
+            HookTelemetry.event("ISLAND", "media_send_failed");
+            FeatureRuntimeLog.state("ISLAND_MEDIA_SOURCE", "ordinary", FeatureRuntimeLog.failure(failure));
+            return OpenResult.EXPAND;
+        }
+    }
+
+    private boolean matchesCard(MediaController current) throws Exception {
+        if (current == null || current != controller || !ready() || selected.get() != this || !shown
+                || call(permanent, "getPermanentIsland") != island
+                || !Boolean.FALSE.equals(field(permanent, "mOnKeyguard"))
+                || !Integer.valueOf(boundUser).equals(field(island, "mCurrentUser"))
+                || !current.getPackageName().equals(field(island, "mMediaPkg"))
+                || field(island, "mMediaData") != lastData || dataFor(current, boundUser) != lastData) return false;
+        Object bound = field(panel, "mMediaController");
+        return bound instanceof MediaController && current.getSessionToken().equals(((MediaController) bound).getSessionToken());
+    }
+
+    private static OpenResult rejectedSource() {
+        HookTelemetry.event("ISLAND", "media_source_rejected");
+        return OpenResult.EXPAND;
+    }
+
     private void bindPanel() {
         if (!ready()) return;
         set(panel, "mMediaController", controller);
@@ -405,10 +469,34 @@ final class NativeIslandMedia implements AutoCloseable {
         if (state.getState() == PlaybackState.STATE_PLAYING) main.postDelayed(progress, 500);
     }
 
+    private void finishAdd() {
+        adding = false;
+        // The ordinary manager posts the insertion and ignores removal until it is a member.
+        // A replacement bridge may already have claimed the very same OEM media view.
+        NativeIslandMedia owner = selected.get();
+        if (shown || owner != null && owner != this && owner.island == island && owner.shown) return;
+        try { retire(); }
+        catch (Exception unavailable) { report("late_remove_failed:" + FeatureRuntimeLog.failure(unavailable)); }
+    }
+
+    private void retire() throws Exception {
+        if (removing || !Boolean.TRUE.equals(call(permanent, "isIslandExist", island))) return;
+        call(permanent, "removePermanentIsland", island);
+        removing = true;
+        main.post(() -> {
+            removing = false;
+            // A quick return can overtake the stock manager's inner removal. Re-read the
+            // current foreground and session via the usual main-thread refresh.
+            NativeIslandMedia owner = selected.get();
+            if (owner != null && owner.island == island && owner.shown) owner.request();
+        });
+    }
+
     private void remove() throws Exception {
         if (!shown) return;
+        shown = false;
         call(permanent, "removeMediaIsland", false, 0);
-        call(permanent, "removePermanentIsland", island); shown = false;
+        if (!adding) retire();
     }
 
     void suspend() {

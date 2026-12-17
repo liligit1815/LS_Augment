@@ -32,7 +32,14 @@ public class TestIslandWindowMotion {
  static class NoOp {public boolean canPlayMoveAnimation(){return true;}public void setCanPlayMoveAnimation(boolean enabled){}}
  static class Failing {boolean enabled=true;public boolean canPlayMoveAnimation(){return enabled;}
   public void setCanPlayMoveAnimation(boolean value){if(!value)throw new IllegalStateException();enabled=value;}}
- static class Context {Context getResources(){return this;}Context getDisplayMetrics(){return this;}int widthPixels=1216;}
+ static class Context {Context getResources(){return this;}Context getDisplayMetrics(){return this;}int widthPixels=1216,heightPixels=2560,percent=100,target=0;}
+ static class FeatureSettings {
+  static int integer(Context c,String key,int def,int min,int max){
+   return "width".equals(key)?c.percent:"height".equals(key)?c.target:def;
+  }
+ }
+ static class IslandAppearanceHost { // APPEARANCE
+ }
  static class Native12IslandStyle {static final int PANEL_WIDTH=344;}
  static class Host {
   boolean acquired=true,selected=true,panel;Object current=new Object(),permanent=new Object();final Context context=new Context();
@@ -74,6 +81,9 @@ public class TestIslandWindowMotion {
   h.panel=false;h.offsetX=-33;h.window(params);check(params.x==-33&&!params.canPlayMoveAnimation(),"configured offset uses same motion policy");
   h.offsetX=81;h.width=540;h.window(params);check(params.x==81&&params.width==540&&!params.canPlayMoveAnimation(),"hot geometry stays stable");
   h.context.widthPixels=900;h.panel=true;h.window(params);check(params.width==900,"narrow screen panel remains bounded");
+  h.context.percent=125;h.context.target=480;h.context.heightPixels=1000;h.window(params);
+  check(params.width==852&&params.height==991&&!params.canPlayMoveAnimation(),"customized panel stays bounded during motion");
+  h.panel=false;h.window(params);check(params.width==540&&params.height==96,"customized panel restores compact bounds");
   WindowManager.LayoutParams untouched=new WindowManager.LayoutParams();check(untouched.canPlayMoveAnimation(),"other windows unaffected");
   h.selected=false;h.panel=false;h.window(params);
   check(params.canPlayMoveAnimation()&&params.width==h.nativeWidth&&params.height==h.nativeHeight,"native handoff restores movement and geometry");
@@ -90,7 +100,10 @@ def main():
     suffix='.exe' if os.name=='nt' else ''
     source=(JAVA/'NativeIslandHost.java').read_text('utf-8')
     harness=HARNESS.replace('// WINDOW',method(source,'private void window('))
-    files={'android/view/WindowManager.java':PARAMS,'ls/augment/com/hook/TestIslandWindowMotion.java':harness,
+    appearance=(JAVA/'IslandAppearanceHost.java').read_text('utf-8')
+    harness=harness.replace('// APPEARANCE',method(appearance,'static int percent(')+method(appearance,'static int scaled('))
+    files={'ls/augment/com/IslandSceneRegistry.java':'package ls.augment.com;public class IslandSceneRegistry {public static final String PANEL_WIDTH=\"width\",PANEL_HEIGHT=\"height\";}',
+           'android/view/WindowManager.java':PARAMS,'ls/augment/com/hook/TestIslandWindowMotion.java':harness,
            'ls/augment/com/hook/IslandWindowMotion.java':(JAVA/'IslandWindowMotion.java').read_text('utf-8')}
     with tempfile.TemporaryDirectory(prefix='duo-island-motion-') as directory:
         target=Path(directory);paths=[]
