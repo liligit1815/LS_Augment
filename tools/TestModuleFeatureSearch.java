@@ -70,7 +70,7 @@ public final class TestModuleFeatureSearch {
         destination("shell","competitive_key","system_settings");
         exactFeature("电池预设样式","status_battery","notifications");
         exactFeature("刷新率管理","group/system_settings/display","system_settings");
-        for(String query:Arrays.asList("锁定刷新率（原厂开关）","刷新率锁定","165 Hz","165帧","DTBO","refresh_rate_mode","lock_refresh_rate")){
+        for(String query:Arrays.asList("锁定刷新率（原厂开关）","刷新率锁定","165 Hz","165帧","185 Hz","185帧","200 Hz","200帧","DTBO","refresh_rate_mode","lock_refresh_rate")){
             destination(query,"group/system_settings/display","system_settings");
             require(search(query,false).stream().filter(r->r.title.equals("刷新率管理")
                     &&r.focusTag.equals("native-feature:refresh_rate")).count()==1,"One real refresh editor for "+query);

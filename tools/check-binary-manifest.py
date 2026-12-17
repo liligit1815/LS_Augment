@@ -9,7 +9,7 @@ ascending framework resource-id order, matching aapt2 output.
 from __future__ import annotations
 import struct, sys, zipfile
 from pathlib import Path
-from manifest_permission_contract import validate_permission_declarations
+from manifest_permission_contract import validate_control_permissions, validate_permission_declarations
 
 NO_INDEX = 0xFFFFFFFF
 ANDROID_URI = 'http://schemas.android.com/apk/res/android'
@@ -107,6 +107,8 @@ def validate_binary_permissions(starts):
     assert len(sdks) == 1, 'compiled manifest must contain one SDK declaration'
     minimum = value(sdks[0], 'minSdkVersion')
     assert minimum is not None and not isinstance(minimum, bool), 'compiled minimum SDK missing or invalid'
+    validate_control_permissions([(value(attrs, "name"), value(attrs, "protectionLevel"))
+                                  for tag, attrs in starts if tag == "permission"])
     declarations = [(tag, {attribute['name']: attribute['raw'] if attribute['raw'] is not None else attribute['typed']
                            for attribute in attrs if attribute['ns'] == ANDROID_URI})
                     for tag, attrs in starts if tag.startswith('uses-permission')]

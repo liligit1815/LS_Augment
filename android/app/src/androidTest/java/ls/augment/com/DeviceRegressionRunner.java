@@ -93,7 +93,7 @@ public final class DeviceRegressionRunner extends Instrumentation {
                     || "fan-settings-ui".equals(operation)
                     || "game-settings-ui".equals(operation)
                     || "game-performance-monitor-ui".equals(operation)
-                    || "battery-health-ui".equals(operation)
+                    || "battery-health-ui".equals(operation) || "battery-game-layout".equals(operation)
                     || "integrated-settings-ui".equals(operation)
                     || "liftarc-settings-ui".equals(operation)
                     || "liftarc-log-fixture".equals(operation)
@@ -113,7 +113,7 @@ public final class DeviceRegressionRunner extends Instrumentation {
                     navigation.put("islandEnabled", config.get(SystemUiOptions.ISLAND))
                             .put("navigationEnabled", config.get("ls_augment_native_island_scene_support_navigation"));
                     JSONArray processes = new JSONArray();
-                    for (Object value : TelemetryCapture.collect().values()) {
+                    for (Object value : TelemetryCapture.collect(() -> RuntimeStateStore.requestEvidence(context, true)).values()) {
                         if (!(value instanceof String)) continue;
                         JSONObject record = new JSONObject((String) value);
                         String process = record.optString("process");
@@ -515,6 +515,10 @@ public final class DeviceRegressionRunner extends Instrumentation {
                             Boolean.parseBoolean(arguments.getString("layoutOnly","false")),
                             Boolean.parseBoolean(arguments.getString("landscape","false"))));
                     result.putString("gamePerformanceMonitorUi",report.getJSONObject("gamePerformanceMonitorUi").toString());
+                    break;
+                case "battery-game-layout":
+                    report.put("batteryGameLayout",BatteryHealthUiCases.layoutPreview(this));
+                    result.putString("batteryGameLayout",report.getJSONObject("batteryGameLayout").toString());
                     break;
                 case "battery-health-ui":
                     report.put("batteryHealthUi",BatteryHealthUiCases.run(this));

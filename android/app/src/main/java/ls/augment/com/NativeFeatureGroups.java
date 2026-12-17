@@ -294,6 +294,7 @@ final class NativeFeatureGroups {
         }),
         new Section("game","performance","游戏面板与性能模式", new Feature[]{
             new Feature(GameOptions.HIDE_AWAKENING_TIP,"取消觉醒模式进入提示",GameOptions.HIDE_AWAKENING_TIP,new String[]{},"boolean","0",new Feature[]{}),
+            new Feature(GameOptions.HIDE_POWER_SAVING_TIP,"取消节能模式进入提示",GameOptions.HIDE_POWER_SAVING_TIP,new String[]{},"boolean","0",new Feature[]{}),
             new Feature("ls_augment_game_hide_diablo_dialog","隐藏破坏神模式提示","ls_augment_game_hide_diablo_dialog",new String[]{},"boolean","0", new Feature[]{}),
             new Feature("ls_augment_game_prevent_panel_collapse","切换模式时保持游戏面板","ls_augment_game_prevent_panel_collapse",new String[]{},"boolean","0", new Feature[]{}),
             new Feature("ls_augment_game_remember_active","记住活跃模式","ls_augment_game_remember_active",new String[]{},"boolean","0", new Feature[]{}),

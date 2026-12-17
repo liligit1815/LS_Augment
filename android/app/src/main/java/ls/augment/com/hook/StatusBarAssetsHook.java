@@ -913,9 +913,9 @@ final class StatusBarAssetsHook {
                 if(!nativeSignal)provenance="subscription:"+sim.subscriptionId+";slot:"+sim.slot;
             }
         }
-        if(id.equals("refresh_rate")&&view instanceof TextView){String text=((TextView)view).getText().toString().trim();
-            java.util.regex.Matcher refresh=java.util.regex.Pattern.compile("^(60|90|120|144|165)(?:\\s*[Hh][Zz])?$").matcher(text);
-            if(refresh.matches()){states.add(refresh.group(1));provenance="native_text";}}
+        if(id.equals("refresh_rate")&&view instanceof TextView){
+            String refresh=StatusBarIconCatalog.refreshRateState(((TextView)view).getText().toString());
+            if(refresh!=null){states.add(refresh);provenance="native_text";}}
         states.add("default");
         // Exceptional native states must beat a simultaneously observed signal-strength asset.
         states.sort(Comparator.comparingInt(StatusBarAssetsHook::statePriority));

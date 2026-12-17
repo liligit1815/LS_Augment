@@ -95,15 +95,15 @@ def literal(text):
 
 def member_names(expression):
     if expression.startswith('"'):
-        return [literal(expression)] * 4
+        return [literal(expression)] * 5
     match = re.fullmatch(r'profile\.(fieldName|methodName)\((.*)\)', expression, re.DOTALL)
     if match:
         names = list(map(literal, arguments(match.group(2))))
         if match.group(1) == 'fieldName' and len(names) == 4:
-            return names
-        if match.group(1) == 'methodName' and len(names) == 2:
-            modern, named = names
-            return [modern, named, modern, modern]
+            return [*names, names[2]]
+        if match.group(1) == 'methodName' and len(names) in (2, 3):
+            modern, named = names[:2]
+            return [modern, named, modern, modern, names[2] if len(names) == 3 else modern]
     raise ValueError('Unsupported production member selector: ' + expression)
 
 
@@ -152,10 +152,12 @@ def production_contracts(source):
         raise ValueError('Expected the complete 16-field / 13-method production contract')
     enum, _ = enclosed(text, text.index('{', text.index('private enum Profile')), '{', '}')
     routes = re.findall(r'(\w+)\("([^"]+)"\)', enum.split(';', 1)[0])
-    columns = [('MODERN', 'modern'), ('NAMED', 'named'), ('COMPACT', 'compact'), ('V16_5', 'v165')]
+    columns = [('MODERN', 'modern'), ('NAMED', 'named'), ('COMPACT', 'compact'), ('V16_5', 'v165'),
+               ('COMPACT_SR', 'compact')]
     if ([key for key, _ in routes] != [key for key, _ in columns]
             or re.findall(r'case (\w+) -> (\w+);', enum) != columns
             or 'this == NAMED ? named : modern' not in enum
+            or 'this == COMPACT_SR ? compactSR : methodName(modern, named)' not in enum
             or 'for (Profile profile : Profile.values())' not in access
             or 'return new Access(type, loader, profile)' not in access):
         raise ValueError('Production profile selectors or precedence changed; review this parser')

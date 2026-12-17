@@ -53,13 +53,23 @@ public final class StatusBarIconCatalog {
             add(entry[0],entry[1],"声音与设备状态",entry[0].equals("volume")?new String[]{"default","vibrate","silent"}:BASIC);
         add("cooling_fan","散热风扇","红魔专属",new String[]{"default","active"});
         add("liquid_cooling","液冷","红魔专属",new String[]{"default","active"});
-        add("refresh_rate","刷新率","红魔专属",new String[]{"default","60","90","120","144","165","auto"});
+        add("refresh_rate","刷新率","红魔专属",new String[]{"default","60","90","120","144","165","185","200","auto"});
         for(String[] entry:new String[][]{{"privacy.camera","摄像头提示"},{"privacy.microphone","麦克风提示"},{"privacy.location","定位提示"},{"privacy.projection","屏幕共享提示"},{"privacy.dot","隐私圆点"},{"privacy.chip","隐私提示胶囊"},{"system_activity","系统活动标志"}})
             add(entry[0],entry[1],"隐私与系统提示",BASIC);
         add("user_switcher","切换用户图标","其他系统对象",BASIC);
         add("user_avatar","锁屏用户头像","其他系统对象",BASIC);
     }
     private StatusBarIconCatalog() { }
+    private static final java.util.regex.Pattern REFRESH_TEXT =
+            java.util.regex.Pattern.compile("^([0-9]{2,3})(?:\\s*[Hh][Zz])?$");
+    public static String refreshRateState(String text) {
+        if (text == null) return null;
+        java.util.regex.Matcher parsed = REFRESH_TEXT.matcher(text.trim());
+        if (!parsed.matches()) return null;
+        String value = parsed.group(1);
+        for (String state : find("refresh_rate").states) if (value.equals(state)) return state;
+        return null;
+    }
     private static void add(String id,String title,String group,String[] states){ICONS.put(id,new Icon(id,title,group,states));}
     public static List<Icon> all(){return Collections.unmodifiableList(new ArrayList<>(ICONS.values()));}
     public static Icon find(String id){return ICONS.get(id);}

@@ -143,6 +143,7 @@ final class ModuleSystemSettings {
         Read read(Address address);
         boolean write(Address address, String value);
         RefreshRateState refresh();
+        default boolean confirmActive(RefreshRateState expected, int hz) { return false; }
     }
     static final class Read {
         final boolean success;
@@ -364,6 +365,9 @@ final class ModuleSystemSettings {
         private final Context context;
         RootIo(Context context) { this.context = context; }
         public RefreshRateState refresh() { return RefreshRateDevice.read(context); }
+        public boolean confirmActive(RefreshRateState expected, int hz) {
+            return RefreshRateDevice.confirmActive(context, expected, hz);
+        }
         public Read read(Address address) {
             // List distinguishes an absent key from a present value literally equal to "null".
             RootShell.Result result = RootShell.run("settings --user " + address.user + " list " + address.namespace, null, 5, 256 * 1024);

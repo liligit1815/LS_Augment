@@ -247,7 +247,8 @@ public final class HookAppCatalog {
             return immutable(Arrays.asList("com.android.systemui", "com.zte.nebulatranslation"));
         if(BypassChargingOptions.AUTO.equals(key)||BypassChargingOptions.LEVEL.equals(key))return immutable(Arrays.asList(BypassChargingOptions.SERVICE_PACKAGE,"com.zte.powersavemode"));
         if(BypassChargingOptions.HIDE_PROMPTS.equals(key))return immutable(Arrays.asList(BypassChargingOptions.SERVICE_PACKAGE,"com.zte.powersavemode","com.android.systemui","cn.nubia.gameassist"));
-        if(GameOptions.HIDE_AWAKENING_TIP.equals(key))return Collections.singletonList("cn.zte.gamefloat");
+        if(GameOptions.HIDE_AWAKENING_TIP.equals(key)||GameOptions.HIDE_POWER_SAVING_TIP.equals(key))
+            return Collections.singletonList("cn.zte.gamefloat");
         Target target = find(targetForKey(key));
         if (target == null || MODULE.equals(target.id)) return Collections.emptyList();
         String suffix = suffix(key);

@@ -52,6 +52,12 @@ public final class TestStatusBarAssets {
         config.put(StatusBarThemeSpec.KEY,spec.with(binding("wifi.signal","level2","whole",sheetImage)).serialize());
         check(StatusBarAssetReferences.statusbarIcons(config).contains(sheetImage),"the same file remains protected when a current theme really uses it");
         check(ConfigSchema.normalize(StatusBarThemeSpec.KEY,"1;bad")==null,"invalid theme never enters config");
+        for(String hz:List.of("60","90","120","144","165","185","200")){
+            for(String text:List.of(hz,hz+"Hz"," "+hz+" hZ "))
+                check(hz.equals(StatusBarIconCatalog.refreshRateState(text)),"rate text "+text);
+        }
+        for(String text:List.of("185fps","2000 Hz","240 Hz","-200","120.1 Hz","default","auto",""))
+            check(StatusBarIconCatalog.refreshRateState(text)==null,"unexpected rate "+text);
         Set<String> ids=new HashSet<>();for(StatusBarIconCatalog.Icon icon:StatusBarIconCatalog.all()){check(ids.add(icon.id),"unique directory role");check(StatusBarIconCatalog.validId(icon.id),"valid semantic role");}
         for(String required:new String[]{"mobile1","mobile2","cooling_fan","liquid_cooling","refresh_rate","privacy.chip","privacy.dot","battery.fill","bluetooth.battery","wifi.standard"})check(ids.contains(required),"complete special role: "+required);
         check(!ids.contains("notifications"),"app notification group excluded");

@@ -131,11 +131,12 @@ final class RefreshRatePanel implements DisplayManager.DisplayListener {
             }
         } catch (RuntimeException ignored) { }
         Selection value = state.selection();
-        String saved = value.label();
-        if (value.locked() && value.hz() > 0)
-            saved = (RefreshRateState.matches(hz, value.hz()) ? "锁定 " : "锁定目标 ") + value.label();
+        int target = state.targetHz(value);
+        String saved = state.label();
+        if (value.locked() && target > 0)
+            saved = (RefreshRateState.matches(hz, target) ? "锁定 " : "锁定目标 ") + saved;
         else if (value.locked()) saved += " · 原厂锁定开启";
-        else if (value.hz() > 0) saved += "（未锁定）";
+        else if (target > 0) saved += "（未锁定）";
         String label = state.available() ? saved + "　·　" + current : state.issue();
         if (!label.contentEquals(summary.getText())) summary.setText(label);
     }
@@ -147,6 +148,8 @@ final class RefreshRatePanel implements DisplayManager.DisplayListener {
         confirm = null;
         content.removeAllViews();
         if (current.legacy()) StartupDiagnostics.record("REFRESH_RATE_LOCK_ONLY", current.issue(), null);
+        if (current.available() && !current.legacy() && !current.issue().isEmpty())
+            StartupDiagnostics.record("REFRESH_RATE_MAPPING_UNAVAILABLE", current.issue(), null);
         if (!current.available()) {
             StartupDiagnostics.record("REFRESH_RATE_UNAVAILABLE", current.issue(), null);
             Button retry = ui.button("重新检测");
@@ -158,23 +161,21 @@ final class RefreshRatePanel implements DisplayManager.DisplayListener {
         Switch toggle = new Switch(activity);
         toggle.setTag("device-setting:" + RefreshRateState.LOCK);
         toggle.setChecked(current.selection().locked());
-        content.addView(ui.featureRow("锁定刷新率", "开启后锁定所选档位。关闭只解除锁定，保留当前档位。", toggle), ui.wrap());
+        int selected = current.targetHz(current.selection());
+        String hint = selected == 200 ? "使用原厂最高档锁定，关闭后恢复智能切换。"
+                : "开启后锁定所选档位。关闭只解除锁定，保留当前档位。";
+        content.addView(ui.featureRow("锁定刷新率", hint, toggle), ui.wrap());
         toggle.setOnCheckedChangeListener((v, checked) -> {
             // The widget follows the read-back, including cancel, stale and rejected choices.
             toggle.setChecked(current.selection().locked());
             if (!ready(current)) return;
-            if (checked && picker != null && !current.choices().contains(current.selection().hz()))
+            if (checked && picker != null && !current.choices().contains(selected))
                 picker.performClick();
             else choose(current, current.toggle(checked));
         });
         String note = current.issue();
-        if (!current.legacy()) {
-            int selected = current.selection().hz();
-            if (selected > 0 && !current.choices().contains(selected))
-                note = "已存档位在当前分辨率下不可用，请重新选择或恢复智能切换。";
-            else if (!current.choices().contains(165))
-                note = "当前分辨率或原厂档位表未提供 165 Hz";
-        }
+        if (!current.legacy() && selected > 0 && !current.choices().contains(selected))
+            note = "已存档位在当前分辨率下不可用，请重新选择或恢复智能切换。";
         if (!note.isEmpty()) content.addView(ui.text(note, 12, ui.muted, false), ui.margins(8, 4, 4, 4));
     }
 
@@ -187,7 +188,7 @@ final class RefreshRatePanel implements DisplayManager.DisplayListener {
         names[0] = "智能切换";
         for (int i = 1; i < names.length; i++) names[i] = "锁定 " + current.choices().get(i - 1) + " Hz";
         Selection selection = current.selection();
-        int selected = current.choices().indexOf(selection.hz()) + 1;
+        int selected = current.choices().indexOf(current.targetHz(selection)) + 1;
         if (selection.locked() && selected > 0 || !selection.locked() && selection.hz() == 0)
             names[selected] += " · 当前";
         Spinner picker = ui.actionChoiceSpinner("选择刷新率", index -> {
@@ -198,7 +199,7 @@ final class RefreshRatePanel implements DisplayManager.DisplayListener {
         picker.setTag("refresh-rate-picker");
         picker.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_item, names) {
             @Override public View getView(int position, View convert, ViewGroup parent) {
-                return ui.text(selection.label(), 14, ui.accent, false);
+                return ui.text(current.label(), 14, ui.accent, false);
             }
         });
         picker.setSelection(selected);
@@ -220,9 +221,11 @@ final class RefreshRatePanel implements DisplayManager.DisplayListener {
 
     private void choose(RefreshRateState expected, Selection next) {
         if (next.equals(expected.selection())) return;
-        if (next.hz() == 165 && next.locked()) {
-            confirm = ui.glassDialog("锁定 165 Hz",
-                    "红魔 11 使用修改版 DTBO 时，165 Hz 属于屏幕超频，可能增加功耗、发热和面板老化风险。若出现闪屏或花屏，请恢复智能切换。",
+        int target = expected.targetHz(next);
+        if (target >= 165 && next.locked()) {
+            String notice = target == 200 ? "使用原厂最高档锁定，关闭后恢复智能切换。" : "";
+            confirm = ui.glassDialog("锁定 " + target + " Hz",
+                    notice + "系统报告的档位不能证明屏幕实际刷新速度。使用超频时序可能增加发热、闪屏或黑屏风险。如有异常，请恢复智能切换。",
                     "确认锁定", () -> { if (ready(expected)) apply(expected, next); }, "取消");
         } else apply(expected, next);
     }

@@ -50,7 +50,7 @@ final class ModuleFeatureSearch {
             for(String key:section.deviceSettings){
                 if ("lock_refresh_rate".equals(key)) {
                     add(results,needle,unlocked,new Result("刷新率管理",section.route(),
-                            "屏幕刷新率 锁定刷新率（原厂开关） 刷新率锁定 锁帧 高刷 智能切换 60Hz 90Hz 120Hz 144Hz 165Hz 165帧 DTBO refresh_rate_mode lock_refresh_rate",
+                            "屏幕刷新率 锁定刷新率（原厂开关） 刷新率锁定 锁帧 高刷 智能切换 60Hz 90Hz 120Hz 144Hz 165Hz 165帧 185Hz 185帧 200Hz 200帧 DTBO refresh_rate_mode lock_refresh_rate",
                             "native-feature:refresh_rate"));
                     continue;
                 }

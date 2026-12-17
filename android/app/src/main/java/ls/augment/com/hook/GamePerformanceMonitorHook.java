@@ -382,7 +382,8 @@ final class GamePerformanceMonitorHook {
 
     // Declaration order preserves precedence when a target exposes several complete profiles.
     private enum Profile {
-        MODERN("GameAssist17"), NAMED("GameAssist16"), COMPACT("compact-fields"), V16_5("GameAssist16.5");
+        MODERN("GameAssist17"), NAMED("GameAssist16"), COMPACT("compact-fields"), V16_5("GameAssist16.5"),
+        COMPACT_SR("compact-fields-sr");
 
         final String label;
 
@@ -396,11 +397,18 @@ final class GamePerformanceMonitorHook {
                 case NAMED -> named;
                 case COMPACT -> compact;
                 case V16_5 -> v165;
+                case COMPACT_SR -> compact;
             };
         }
 
         String methodName(String modern, String named) {
             return this == NAMED ? named : modern;
+        }
+
+        // One compact implementation moved both methods together. Never mix
+        // its alpha/position handlers with a partial match from another profile.
+        String methodName(String modern, String named, String compactSR) {
+            return this == COMPACT_SR ? compactSR : methodName(modern, named);
         }
     }
 
@@ -449,13 +457,13 @@ final class GamePerformanceMonitorHook {
             params = method(type, profile.methodName("G", "initLayoutParams"), WindowManager.LayoutParams.class);
             showMode = method(type, profile.methodName("v", "addOpenOrShortenWindow"), void.class, boolean.class);
             add = method(type, "addFloatView", void.class, String.class);
-            backgroundAlpha = method(type, profile.methodName("R", "setAlpha"), void.class, float.class);
+            backgroundAlpha = method(type, profile.methodName("R", "setAlpha", "S"), void.class, float.class);
             hitIndex = method(type, profile.methodName("A", "getItemIndex"), int.class, float.class);
             click = method(type, profile.methodName("N", "onItemClick"), void.class, float.class);
             rectangle = method(background.getType(), "setRectanglePara", void.class, float.class, float.class);
             clamp = method(type, profile.methodName("w", "checkLayoutParams"), void.class);
             updateWindow = method(windowManager.getType(), profile.methodName("c", "updateViewLayout"), void.class, View.class, ViewGroup.LayoutParams.class);
-            saveX = method(type, profile.methodName("Q", "saveFloatingX"), void.class, int.class);
+            saveX = method(type, profile.methodName("Q", "saveFloatingX", "R"), void.class, int.class);
             fade = method(type, profile.methodName("y", "fadeLayout"), void.class, boolean.class);
         }
 

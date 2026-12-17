@@ -15,6 +15,9 @@ import ls.augment.com.RefreshRateState.Selection;
 
 /** A choice changes two native settings. Journal and recover them as a pair, even across process death. */
 final class RefreshRateTransaction {
+    // Journal-only tag. The same native pair (0,1) can point at a different maximum after
+    // a panel/firmware update. Never send this tag to Settings, or guess the old maximum.
+    private static final String ORIGINAL_MAX_200 = "0@200";
     private final Engine engine;
     private final Address mode, lock;
 
@@ -34,7 +37,10 @@ final class RefreshRateTransaction {
         Map<String, String> pending = new LinkedHashMap<>(prior);
         if (before.legacy() && prior.containsKey(mode.id()))
             return new WriteResult(false, "原厂档位表已变化，未覆盖已有的恢复记录");
-        if (!before.legacy()) stage(pending, mode, before.selection().mode(), next.mode());
+        if (!before.legacy()) {
+            String initial = before.targetHz(before.selection()) == 200 ? ORIGINAL_MAX_200 : before.selection().mode();
+            stage(pending, mode, before.selection().mode(), next.mode(), initial);
+        }
         stage(pending, lock, before.selection().lock(), next.lock());
         if (!engine.store.commit(pending)) return new WriteResult(false, "无法保存原刷新率，未修改");
         if (!engine.io.refresh().equals(before)) {
@@ -57,10 +63,14 @@ final class RefreshRateTransaction {
     }
 
     private void stage(Map<String, String> records, Address address, String current, String target) {
+        stage(records, address, current, target, current);
+    }
+
+    private void stage(Map<String, String> records, Address address, String current, String target, String initial) {
         String previous = records.get(address.id());
         Record old = previous == null ? null : Record.parse(previous);
         if (old != null && !old.originalKnown) throw new IllegalArgumentException("Missing refresh baseline");
-        records.put(address.id(), new Record(address, true, old == null ? current : old.original, current, target).encode());
+        records.put(address.id(), new Record(address, true, old == null ? initial : old.original, current, target).encode());
     }
 
     /** Standalone lock records from older Duo versions stay on the original reset path. */
@@ -69,11 +79,15 @@ final class RefreshRateTransaction {
             return new RestoreResult(false, true, 0, "刷新率恢复记录不完整");
         Record m = Record.parse(records.get(mode.id())), l = Record.parse(records.get(lock.id()));
         RefreshRateState current = engine.io.refresh();
-        Selection original = new Selection(m.original, l.original);
+        boolean was200 = ORIGINAL_MAX_200.equals(m.original);
+        Selection original = new Selection(was200 ? "0" : m.original, l.original);
         if (!m.originalKnown || !l.originalKnown || !current.available())
             return new RestoreResult(false, true, 0, "无法核验原厂刷新率，恢复记录已保留");
         int count = 0;
         if (!current.selection().equals(original)) {
+            if (was200 != (current.targetHz(original) == 200)
+                    || original.locked() && "0".equals(original.mode()) && !was200 && current.highAutoUnverified())
+                return new RestoreResult(false, true, 0, "原厂最高档已变化，未恢复原刷新率锁定");
             if (!current.canRestore(original) || !owned(m, current.selection().mode()) || !owned(l, current.selection().lock()))
                 return new RestoreResult(false, true, 0, "刷新率已另行修改或原档位已不可用，未覆盖");
             // Reset itself can be interrupted between its two writes. Persist its exact
@@ -118,6 +132,12 @@ final class RefreshRateTransaction {
                 if (!written || !engine.io.refresh().equals(before.withSelection(step)))
                     return rollback(before, next, attempted);
             }
+            int target = before.targetHz(next);
+            if (next.locked() && target >= 185) {
+                RefreshRateState expected = before.withSelection(next);
+                if (!engine.io.confirmActive(expected, target) || !engine.io.refresh().equals(expected))
+                    return rollback(before, next, attempted);
+            }
             return new WriteResult(true, "已应用");
         } catch (RuntimeException failure) {
             return rollback(before, next, attempted);
@@ -137,6 +157,6 @@ final class RefreshRateTransaction {
             if (!engine.io.write(key, value(before.selection(), key))) break;
         }
         return new WriteResult(false, engine.io.refresh().equals(before)
-                ? "系统未接受刷新率设置，已恢复操作前的值" : "刷新率恢复未完成，已保留恢复记录");
+                ? "未确认目标刷新率，已恢复操作前的设置" : "刷新率恢复未完成，已保留恢复记录");
     }
 }

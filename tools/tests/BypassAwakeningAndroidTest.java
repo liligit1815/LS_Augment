@@ -71,6 +71,27 @@ public class BypassAwakeningAndroidTest {
         PerformanceModeChangeToast unknown=new PerformanceModeChangeToast(context);
         call(unknown,"setType",new Class<?>[]{String.class},"high");assertEquals(Collections.singletonList("high"),unknown.delivered);
     }
+    @Test public void lowModeAndAwakeningAreIndependentAndRequireTheirOwnResource()throws Throwable{
+        assertEquals(1,AwakeningPromptHook.install(module,getClass().getClassLoader()));
+        NamedResources r=resources();
+        r.add("performance_mode_low_toast",505,"已切换至低档位模式，部分耗电功能已被限制");
+        String low=GameOptions.HIDE_POWER_SAVING_TIP;
+        for(boolean highOn:new boolean[]{false,true})for(boolean lowOn:new boolean[]{false,true}){
+            enabled(GameOptions.HIDE_AWAKENING_TIP,highOn);
+            enabled(low,lowOn);
+            PerformanceModeChangeToast toast=new PerformanceModeChangeToast(named("cn.zte.gamefloat",r)){};
+            List<String> expected=new ArrayList<>();
+            for(String mode:new String[]{"low","high","normal","low","unknown"}){
+                call(toast,"setType",new Class<?>[]{String.class},mode);
+                if(!("high".equals(mode)&&highOn||"low".equals(mode)&&lowOn))expected.add(mode);
+            }
+            assertEquals(expected,toast.delivered);
+        }
+        PerformanceModeChangeToast missing=new PerformanceModeChangeToast(named("cn.zte.gamefloat",resources()));
+        call(missing,"setType",new Class<?>[]{String.class},"low");
+        assertEquals(Collections.singletonList("low"),missing.delivered);
+        assertTrue(FeatureSettings.diagnostics.get(low+"_runtime").contains("missing_low_toast_resource"));
+    }
     @Test public void missingOemClassesRegisterNoUnsafeEntry(){
         ClassLoader missing=new ClassLoader(getClass().getClassLoader()){@Override public Class<?> loadClass(String name)throws ClassNotFoundException{if(name.startsWith("cn.zte."))throw new ClassNotFoundException(name);return super.loadClass(name);}};
         assertEquals(0,AwakeningPromptHook.install(module,missing));BypassChargingHook.install(module,missing,BypassChargingOptions.SERVICE_PACKAGE);

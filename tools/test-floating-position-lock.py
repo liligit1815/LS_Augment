@@ -27,6 +27,38 @@ S={
 'ls/augment/com/hook/TestPin.java':'''package ls.augment.com.hook;import android.view.*;import android.os.Handler;import ls.augment.com.GameOptions;
 public class TestPin {static int checks;static AugmentModule module=new AugmentModule();static void check(boolean ok,String m){checks++;if(!ok)throw new AssertionError(m);}
 static void send(View view,int action,float x)throws Throwable {MotionEvent e=new MotionEvent(action,x,10);module.hooks.get(ViewGroup.class.getDeclaredMethod("dispatchTouchEvent",MotionEvent.class)).run(new AugmentModule.Chain(){public Object getThisObject(){return view;}public Object getArg(int i){return e;}public Object proceed(){return view.dispatchTouchEvent(e);}});check(e.action==action,"original event unchanged");}
+static void window(String method,View view,WindowManager.LayoutParams p)throws Throwable {
+ int[] calls={0};
+ module.hooks.get(WindowManagerImpl.class.getDeclaredMethod(method,View.class,ViewGroup.LayoutParams.class))
+  .run(new AugmentModule.Chain(){
+   public Object getThisObject(){return null;}
+   public Object getArg(int i){return i==0?view:p;}
+   public Object proceed(){calls[0]++;return null;}
+  });
+ check(calls[0]==1,"window operation forwarded exactly once");
+}
+static void reenter()throws Throwable {
+ ViewGroup active=new ViewGroup();
+ FloatingPositionLock.monitor(active);
+ WindowManager.LayoutParams first=new WindowManager.LayoutParams();
+ first.x=185;first.y=42;first.gravity=17;active.params=first;
+ send(active,0,10);Handler.fire();send(active,1,10);
+ active.attached=false;active.listener.onViewDetachedFromWindow(active);
+ ViewGroup next=new ViewGroup(){};
+ next.context=active.context;next.attached=false;FloatingPositionLock.monitor(next);
+ WindowManager.LayoutParams p=new WindowManager.LayoutParams();p.gravity=17;next.params=p;
+ window("addView",next,p);
+ check(p.x==185&&p.y==42,"recreated monitor restores both coordinates before attachment");
+ next.attached=true;p.x=90;p.y=4;window("updateViewLayout",next,p);
+ check(p.x==185&&p.y==42,"native relayout cannot displace the pin");
+ p.gravity=51;p.x=15;p.y=33;window("addView",next,p);
+ check(p.x==15&&p.y==33,"a new gravity has a separate position");
+ p.gravity=17;FeatureSettings.on=false;p.x=22;p.y=11;window("updateViewLayout",next,p);
+ check(p.x==22&&p.y==11,"disabled monitor leaves positioning native");
+ FeatureSettings.on=true;send(next,0,10);Handler.fire();send(next,1,10);
+ p.x=33;p.y=21;window("updateViewLayout",next,p);
+ check(p.x==33&&p.y==21,"unlock after reentry restores dragging");
+}
 static void exercise(View view,String key)throws Throwable {
 send(view,0,10);Handler.fire();check(view.context.prefs.getBoolean(key,false),"long press fixes position");check(view.events.equals(java.util.Arrays.asList(0,3)),"one native cancel, no synthetic click/up");
 send(view,2,100);send(view,1,100);check(view.events.size()==2,"fixed drag cannot reach OEM");
@@ -36,7 +68,7 @@ send(view,0,10);send(view,2,100);Handler.fire();check(!view.context.prefs.getBoo
 send(view,0,10);view.attached=false;view.listener.onViewDetachedFromWindow(view);Handler.fire();check(!view.context.prefs.getBoolean(key,true),"detach cancels timer");view.attached=true;
 FeatureSettings.on=false;send(view,0,10);Handler.fire();send(view,2,100);send(view,1,100);check(!view.context.prefs.getBoolean(key,true),"disabled leaves native gestures");FeatureSettings.on=true;
 }
-public static void main(String[] args)throws Throwable {FloatingPositionLock.install(module);FloatingPositionLock.install(module);check(module.hooks.size()==4,"one registration per touch and positioning method");ViewGroup monitor=new ViewGroup();FloatingPositionLock.monitor(monitor);exercise(monitor,GameOptions.MONITOR_PIN);exercise(new cn.nubia.tgk.widget.TgkCaseShowView(),GameOptions.SHOULDER_PIN);ViewGroup unrelated=new ViewGroup();send(unrelated,0,10);Handler.fire();send(unrelated,1,10);check(unrelated.events.equals(java.util.Arrays.asList(0,1)),"unrelated views remain native");System.out.println("Floating position lock: "+checks+" production gesture assertions passed");}}
+public static void main(String[] args)throws Throwable {FloatingPositionLock.install(module);FloatingPositionLock.install(module);check(module.hooks.size()==4,"one registration per touch and positioning method");ViewGroup monitor=new ViewGroup();FloatingPositionLock.monitor(monitor);exercise(monitor,GameOptions.MONITOR_PIN);reenter();exercise(new cn.nubia.tgk.widget.TgkCaseShowView(),GameOptions.SHOULDER_PIN);ViewGroup unrelated=new ViewGroup();send(unrelated,0,10);Handler.fire();send(unrelated,1,10);check(unrelated.events.equals(java.util.Arrays.asList(0,1)),"unrelated views remain native");System.out.println("Floating position lock: "+checks+" production gesture assertions passed");}}
 '''
 }
 with tempfile.TemporaryDirectory(prefix='duo-pin-') as directory:

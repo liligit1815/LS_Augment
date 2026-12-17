@@ -17,7 +17,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='duo-refresh-probe-') as tmp:
         cp = os.pathsep.join(map(str, [tmp, *jars]))
         subprocess.run([JAVA / 'javac', '-encoding', 'UTF-8', '-proc:none', '-cp', cp, '-d', tmp,
-                        SRC / 'RefreshRateDevice.java', SRC / 'RefreshRateState.java',
+                        SRC / 'RefreshRatePolicyProbe.java', SRC / 'RefreshRateDevice.java', SRC / 'RefreshRateState.java',
                         ROOT / 'tools/tests/RefreshRateDeviceAndroidTest.java'], check=True)
         subprocess.run([JAVA / 'java', '-Dfile.encoding=UTF-8', '-cp', cp,
                         'org.junit.runner.JUnitCore', 'ls.augment.com.RefreshRateDeviceAndroidTest'],

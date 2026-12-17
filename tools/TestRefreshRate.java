@@ -30,6 +30,14 @@ public final class TestRefreshRate {
         Map<String, String> disk = new LinkedHashMap<>();
         final Map<Address, String> nativeValues = new LinkedHashMap<>();
         String table = ALL;
+        RefreshRateState.LockPolicy policy = RefreshRateState.LockPolicy.UNKNOWN;
+        final List<Integer> confirmed = new ArrayList<>();
+        boolean active = true;
+        public boolean confirmActive(RefreshRateState expected, int hz) {
+            check(refresh().equals(expected), "applied state before checking display");
+            confirmed.add(hz);
+            return active;
+        }
         float[] rates = MODES;
         int fail = -1, ignored = -1, failCommit = -1, commits, throwAfter = -1;
         Device(String mode, String lock) {
@@ -56,7 +64,7 @@ public final class TestRefreshRate {
             return true;
         }
         Selection current() { return new Selection(nativeValues.get(MODE), nativeValues.get(LOCK)); }
-        public RefreshRateState refresh() { return RefreshRateState.inspect(table, current(), 1216, 2688, rates); }
+        public RefreshRateState refresh() { return RefreshRateState.inspect(table, current(), 1216, 2688, rates, policy); }
         boolean apply(Selection next) { return new RefreshRateTransaction(engine).apply(refresh(), next).success; }
         boolean set(int hz) { return apply(hz == 0 ? RefreshRateState.AUTO : refresh().lockAt(hz)); }
     }
@@ -107,8 +115,104 @@ public final class TestRefreshRate {
                 "no 165 through the legacy switch without a verified table");
         check(!RefreshRateDevice.parse(HEADER+"all_refresh_rate=\nlock_refresh_rate=1\n",1216,2688,MODES).available(),
                 "an empty table is not a legacy capability");
-        check(!RefreshRateState.validValue("not_an_oem_key", null) && !RefreshRateState.validValue("refresh_rate_mode","6")
+        check(!RefreshRateState.validValue("not_an_oem_key", null) && RefreshRateState.validValue("refresh_rate_mode","6")
+                && !RefreshRateState.validValue("refresh_rate_mode","7")
                 && !RefreshRateState.validValue("lock_refresh_rate","2"),"root and selection use the same closed value ranges");
+    }
+
+    private static Device high(String mode, String lock) {
+        Device d = new Device(mode, lock);
+        d.table = ALL + ",185,200";
+        d.rates = new float[]{185.08f, 60, 120, 90, 200.01f, 144, 165};
+        d.policy = RefreshRateState.LockPolicy.parse(0, null);
+        return d;
+    }
+
+    private static void highRates() {
+        Device d = high("4", "1");
+        check(d.refresh().choices().equals(List.of(60,90,120,144,165,185,200)), "verified high choices");
+        check(d.set(185) && d.current().equals(new Selection("6","1")), "185 uses mode 6");
+        check(d.set(200) && d.current().equals(new Selection("0","1")), "200 uses locked maximum, never 7");
+        check(d.refresh().targetHz(d.current())==200 && d.refresh().label().equals("200 Hz"), "read back locked 200");
+        check(d.apply(d.refresh().toggle(false)) && d.current().equals(RefreshRateState.AUTO)
+                && d.refresh().targetHz(d.current())==0, "unlock maximum restores smart mode");
+        check(d.set(200) && d.set(185) && d.apply(d.refresh().toggle(false))
+                && d.current().equals(new Selection("6","0")), "unlock fixed 185 keeps mode");
+        check(d.apply(d.refresh().toggle(true)) && d.confirmed.equals(List.of(185,200,200,185,185)),
+                "verify every high lock and relock");
+        check(d.engine.restore().success && d.current().equals(new Selection("4","1")), "old baseline after high locks");
+
+        for (int hz : new int[]{185,200}) {
+            for (String mode : new String[]{null,"0","1","2","3","4","5","6"}) {
+                for (String lock : new String[]{null,"0","1"}) {
+                    Device x = high(mode,lock);
+                    Selection original = x.current();
+                    check(x.set(hz) && x.refresh().targetHz(x.current())==hz, "high rate selection");
+                    check(x.set(144) && x.engine.restore().success && original.equals(x.current())
+                            && x.disk.isEmpty(), "restore exact pre-existing native pair");
+                    if (hz == x.refresh().targetHz(original) && original.locked()) continue;
+                    x.active = false;
+                    check(!x.set(hz) && original.equals(x.current()) && x.disk.isEmpty(), "inactive display rolls back");
+                }
+            }
+        }
+        d = high("4", "1");
+        d.rates = MODES;
+        check(!d.apply(new Selection("6","1")) && !d.apply(new Selection("0","1")) && d.writes.isEmpty(),
+                "no high settings on lower resolution");
+        d = high("4", "1");
+        d.table = ALL;
+        check(!d.refresh().choices().contains(185) && !d.refresh().choices().contains(200),
+                "driver modes alone cannot create OEM capabilities");
+        d.table = "auto,60,144,185,200";
+        check(d.refresh().lockAt(185).mode().equals("6") && d.refresh().lockAt(200).mode().equals("0"),
+                "sparse table does not renumber");
+        d.table += ",240";
+        check(!d.refresh().choices().contains(200) && !d.apply(new Selection("7","1")), "never target 240");
+        d = high("4", "1");
+        d.rates = new float[]{60,144,185,200,240};
+        check(!d.refresh().choices().contains(200), "physical maximum conflicts with published maximum");
+        d = high("4", "1");
+        d.policy = RefreshRateState.LockPolicy.UNKNOWN;
+        check(d.refresh().choices().equals(List.of(60,90,120,144,165)) && !d.refresh().issue().isEmpty(),
+                "missing feature probe preserves existing choices");
+        for (String bad : List.of("0:185,0:200","6:185x","0:200:240","6","0:200,","6:099","-1:200")) {
+            d.policy = RefreshRateState.LockPolicy.parse(0,bad);
+            check(!d.refresh().choices().contains(185) && !d.refresh().choices().contains(200),
+                    "malformed override must fail closed: "+bad);
+        }
+        d.policy = RefreshRateState.LockPolicy.parse(144," 0 : 200 , 6 : 165 ");
+        check(d.refresh().choices().contains(200) && !d.refresh().choices().contains(185), "explicit lock overrides win");
+        RefreshRateState expected = d.refresh();
+        d.policy = RefreshRateState.LockPolicy.parse(144,"6:185");
+        check(!new RefreshRateTransaction(d.engine).apply(expected,expected.lockAt(200)).success && d.writes.isEmpty(),
+                "policy changed after confirmation");
+        check(d.refresh().choices().contains(185) && !d.refresh().choices().contains(200), "auto ceiling respected");
+        d.table = null;
+        check(!d.refresh().legacy() || !d.refresh().allows(new Selection("6","1")), "no high modes via legacy switch");
+        d = high("0","0");
+        d.table = null;
+        check(!d.refresh().available(), "legacy auto must never silently lock an unknown maximum");
+        d = high("0","1");
+        check(d.set(144) && d.set(165),"journal verified maximum before updates");
+        d.rates = MODES;
+        d.table = ALL;
+        check(d.engine.restore().reviewRequired && d.current().equals(new Selection("5","1")),
+                "do not silently replace a remembered 200 lock with a lower maximum");
+        d = new Device("0","1");
+        check(d.set(144),"prepare old auto lock");
+        d.rates = high("4","1").rates;
+        d.table = ALL+",185,200";
+        d.policy = RefreshRateState.LockPolicy.parse(0,null);
+        check(d.engine.restore().reviewRequired && d.current().equals(new Selection("4","1")),
+                "a legacy maximum must not silently become 200");
+        d.table += ",240";
+        check(d.engine.restore().reviewRequired && d.current().equals(new Selection("4","1")),
+                "a legacy maximum must not silently become 240");
+        d = high("6","1");
+        check(d.set(144),"prepare lost 185 capability");
+        d.rates = MODES;
+        check(d.engine.restore().reviewRequired && d.current().equals(new Selection("4","1")), "lost original high mode");
     }
 
     private static void transactions() {
@@ -216,6 +320,7 @@ public final class TestRefreshRate {
     public static void main(String[] args) {
         capabilities();
         transactions();
+        highRates();
         System.out.println("PASS RefreshRate: " + checks + " checks (offline OEM settings fixtures)");
     }
 }

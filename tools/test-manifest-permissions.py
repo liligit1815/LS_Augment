@@ -26,7 +26,7 @@ def compile_permission_fixture(tree, minimum_sdk):
     elements = [('uses-sdk', {'minSdkVersion': minimum_sdk})]
     elements += [(node.tag, {key[len(ANDROID):]: value for key, value in node.attrib.items()
                             if key.startswith(ANDROID)})
-                 for node in tree if node.tag.startswith('uses-permission')]
+                 for node in tree if node.tag == 'permission' or node.tag.startswith('uses-permission')]
     strings = [BINARY.ANDROID_URI, 'manifest']
     for tag, attributes in elements:
         for value in (tag, *attributes.keys(), *(str(value) for value in attributes.values())):
@@ -72,6 +72,19 @@ class PermissionContractTests:
     def test_actual_feature_and_manifest_contract(self):
         PROJECT.check_manifest()
         self.validate(BASE)
+
+    def test_control_permissions_require_signature(self):
+        for name in ('ls.augment.com.CHARGE_CONTROL', 'ls.augment.com.STEP_CONTROL'):
+            for level in (None, 'normal', 'dangerous', 'signature|privileged'):
+                with self.subTest(name=name, level=level):
+                    tree = deepcopy(BASE)
+                    node = next(entry for entry in tree.findall('permission') if entry.get(ANDROID + 'name') == name)
+                    if level is None:
+                        tree.remove(node)
+                    else:
+                        node.set(ANDROID + 'protectionLevel', level)
+                    with self.assertRaisesRegex(AssertionError, 'signature-only'):
+                        self.validate(tree)
 
     def test_supported_api_range(self):
         for sdk in (35, 36):

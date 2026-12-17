@@ -41,7 +41,8 @@ FIELDS_165 = {
     "added": "d", "root": "g", "manager": "s", "pointX": "O",
 }
 VARIANTS = ("16", "17", "compact", "16.5", "both", "fallback16",
-            "incomplete16", "incomplete17", "mixed", "incomplete165", "wrongType165", "static165")
+            "incomplete16", "incomplete17", "mixed", "incomplete165", "wrongType165", "static165",
+            "compactSR", "missingSR", "staticSR", "mixedSR", "wrongTypeSR")
 METHODS = [
     ("init", "void", "I", "initView", "", "", "initCore();return null;"),
     ("dimensions", "void", "H", "initSize", "", "", "dimensionsCore();return null;"),
@@ -481,7 +482,7 @@ public class TestMonitorRuntime {
 
 
 def oem_source(variant):
-    positive = variant in ("16", "17", "both", "fallback16", "compact", "16.5")
+    positive = variant in ("16", "17", "both", "fallback16", "compact", "16.5", "compactSR")
     active = 16 if variant in ("16", "fallback16") else 17
     routes = (16, 17) if variant in ("both", "fallback16", "mixed") else (active,)
     if variant == "incomplete16":
@@ -489,9 +490,12 @@ def oem_source(variant):
     declarations = []
     names = {}
     for i, (key, kind, modern, legacy) in enumerate(FIELDS):
-        if variant == "compact":modern={"j":"d","m":"g","n":"h","o":"i","J":"D","L":"F","R":"L","v":"p","U":"O","V":"P","h":"b","k":"e","w":"q","S":"M","H":"B","I":"C"}[modern]
+        if variant == "compact" or variant.endswith("SR"):
+            modern={"j":"d","m":"g","n":"h","o":"i","J":"D","L":"F","R":"L","v":"p","U":"O","V":"P","h":"b","k":"e","w":"q","S":"M","H":"B","I":"C"}[modern]
         if variant in ("16.5", "incomplete165", "wrongType165", "static165"):
             modern = FIELDS_165[key]
+        if variant == "wrongTypeSR" and key == "root":
+            kind = "android.view.View"
         if variant == "wrongType165" and key == "nativeItems":
             kind = "int"
         names[key] = legacy if active == 16 else modern
@@ -506,6 +510,15 @@ def oem_source(variant):
     used = set()
     method_names = {}
     for i, (key, result, modern, legacy, parameters, signature, body) in enumerate(METHODS):
+        if variant.endswith("SR"):
+            # A different complete OEM implementation shares the compact fields.
+            # Its Q() is unrelated, R(int) saves X, and S(float) applies alpha.
+            if key == "save" and variant == "missingSR":
+                continue
+            if key == "alpha":
+                modern = "S"
+            if key == "save" and variant != "mixedSR":
+                modern = "R"
         method_names[key] = legacy if active == 16 else modern
         for route in routes:
             name = legacy if route == 16 else modern
@@ -518,7 +531,7 @@ def oem_source(variant):
             used.add(name)
             if not positive:
                 fallback = "" if result == "void" else "return 0;" if result == "int" else "return null;"
-                modifier = "static " if variant == "static165" and key == "fade" else ""
+                modifier = "static " if (variant, key) in (("static165", "fade"), ("staticSR", "alpha")) else ""
                 wrappers.append(f" public {modifier}{result} {name}({parameters}){{{fallback}}}")
                 continue
             expression = f'nativeCall("{name}",new Class<?>[]{{{signature}}},new Object[]{{{"value" if parameters else ""}}},a->{{{body}}})'
@@ -548,8 +561,11 @@ public class TestMonitorRuntime {public static void main(String[] args){
  if(!FeatureSettings.listeners.isEmpty())throw new AssertionError("invalid contract created runtime listener");
  System.out.println("PASS @@VARIANT@@ rejected with zero hooks");}}
 """.replace("@@VARIANT@@", variant)
-    route = {"16.5": "GameAssist16.5", "compact": "compact-fields"}.get(variant, f"GameAssist{active}")
+    route = {"16.5": "GameAssist16.5", "compact": "compact-fields", "compactSR": "compact-fields-sr"}.get(variant, f"GameAssist{active}")
     result = HARNESS.replace("@@VARIANT@@", variant).replace("@@ROUTE@@", route)
+    if variant == "compactSR":
+        # An inherited window must use the same validated instance methods.
+        result = result.replace("new PerformanceMonitorFloatingWindow()", "new PerformanceMonitorFloatingWindow(){}")
     for key, name in names.items():
         result = result.replace(f"@@{key}@@", name)
     return result

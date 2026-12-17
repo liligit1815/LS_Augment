@@ -143,20 +143,69 @@ final class GameExtrasHook {
     // Names belong to runtime OEM/module packages, not this APK's compile-time resources; preserve missing-resource fallback.
     //noinspection DiscouragedApi
     private void installDiabloConfirmation(){
-        try {
+        try{
             Class<?> type=Class.forName(PERFORMANCE,false,loader);
-            Method route=TargetReflection.instanceMethod(type,"k0",void.class,String.class,boolean.class,boolean.class);
-            Method dialog=TargetReflection.instanceMethod(type,"n0",void.class,Runnable.class);
-            TargetReflection.instanceMethod(type,"canSetPerformanceMode",boolean.class,boolean.class);
-            if(!java.lang.reflect.Modifier.isPrivate(dialog.getModifiers()))throw new NoSuchMethodException("n0:visibility");
-            register(GameOptions.HIDE_DIABLO_DIALOG,route,chain->{
-                Context context=FeatureSettings.from(chain.getThisObject());
-                if(context!=null && Boolean.TRUE.equals(chain.getArg(1)) && Boolean.TRUE.equals(chain.getArg(2))
-                        && context.getResources().getIdentifier("game_assist_biablo_mode_dialog","layout","cn.nubia.gameassist")!=0)
-                    return chain.proceed(new Object[]{chain.getArg(0),true,false});
-                return chain.proceed();
-            });
-        }catch(ReflectiveOperationException | LinkageError missing){missing(GameOptions.HIDE_DIABLO_DIALOG,PERFORMANCE+".k0",missing);}
+            boolean entryPresent=false;
+            for(String name:new String[]{"C0","k0"}){
+                Method entry;
+                try{entry=TargetReflection.instanceMethod(type,name,void.class,String.class,boolean.class,boolean.class);}
+                catch(NoSuchMethodException absent){continue;}
+                entryPresent=true;
+                try{bindDiabloEntry(type,entry,"C0".equals(name));}
+                catch(ReflectiveOperationException|RuntimeException|LinkageError missing){
+                    missing(GameOptions.HIDE_DIABLO_DIALOG,PERFORMANCE+"."+name+":"+missing.getMessage(),missing);
+                }
+            }
+            // A callback-only controller has no confirmation flag to clear. Do not
+            // fall through to F0 when a newer controller failed a capability check.
+            if(!entryPresent){
+                Method dismiss=privateDialogMethod(type,"X");
+                Method dialog=privateDialogMethod(type,"F0",Runnable.class);
+                register(GameOptions.HIDE_DIABLO_DIALOG,dialog,chain->{
+                    if(!(chain.getArg(0) instanceof Runnable)
+                            ||!hasDiabloResources(FeatureSettings.from(chain.getThisObject()),true))return chain.proceed();
+                    dismiss.invoke(chain.getThisObject());
+                    ((Runnable)chain.getArg(0)).run();
+                    return null;
+                });
+            }
+        }catch(ReflectiveOperationException|RuntimeException|LinkageError missing){
+            missing(GameOptions.HIDE_DIABLO_DIALOG,PERFORMANCE+".confirmation:"+missing.getMessage(),missing);
+        }
+    }
+
+    private void bindDiabloEntry(Class<?> type,Method entry,boolean alert)throws ReflectiveOperationException{
+        privateDialogMethod(type,alert?"F0":"n0",Runnable.class);
+        TargetReflection.instanceMethod(type,alert?"Q":"canSetPerformanceMode",boolean.class,boolean.class);
+        if(alert)privateDialogMethod(type,"X");
+        // The C0 controller stores its own themed Context in r. Use that instance
+        // to verify the strings, including when the host object is a subclass.
+        Field source=alert?HookCompatibility.field(entry.getDeclaringClass(),Context.class,false,"r"):null;
+        register(GameOptions.HIDE_DIABLO_DIALOG,entry,chain->{
+            if(!Boolean.TRUE.equals(chain.getArg(1))||!Boolean.TRUE.equals(chain.getArg(2)))return chain.proceed();
+            Context context=source==null?FeatureSettings.from(chain.getThisObject()):(Context)source.get(chain.getThisObject());
+            if(!hasDiabloResources(context,alert))return chain.proceed();
+            // Keep the native eligibility gate, state changes and exit path.
+            return chain.proceed(new Object[]{chain.getArg(0),true,false});
+        });
+    }
+
+    private static Method privateDialogMethod(Class<?> type,String name,Class<?>...parameters)throws NoSuchMethodException{
+        Method method=TargetReflection.instanceMethod(type,name,void.class,parameters);
+        if(!java.lang.reflect.Modifier.isPrivate(method.getModifiers()))throw new NoSuchMethodException(name+":visibility");
+        return method;
+    }
+
+    private static boolean hasDiabloResources(Context context,boolean alert){
+        if(context==null)return false;
+        String pkg="cn.nubia.gameassist";
+        boolean verified=alert
+                ? context.getResources().getIdentifier("biablo_mode_dialog_title","string",pkg)!=0
+                    &&context.getResources().getIdentifier("biablo_mode_dialog_content2","string",pkg)!=0
+                : context.getResources().getIdentifier("game_assist_biablo_mode_dialog","layout",pkg)!=0;
+        if(!verified)FeatureSettings.diagnostic(context,GameOptions.HIDE_DIABLO_DIALOG+"_runtime",
+                alert?"native_fallback:missing_biablo_dialog_strings":"native_fallback:missing_biablo_dialog_layout");
+        return verified;
     }
 
     private void assist(){
@@ -184,16 +233,6 @@ final class GameExtrasHook {
                 if(frame.getMethodName().contains("onLauncherFirstPackage"))return null;
             return chain.proceed();
         },String.class);
-        // On the older controller the positive button in F0 invokes this exact
-        // Runnable. The capability check in C0 has already run before F0 is reached.
-        hook(GameOptions.HIDE_DIABLO_DIALOG,PERFORMANCE,"F0",void.class,chain->{
-            Method confirm;
-            try{confirm=TargetReflection.instanceMethod(chain.getThisObject().getClass(),"X",void.class);}
-            catch(NoSuchMethodException unknown){missing(GameOptions.HIDE_DIABLO_DIALOG,PERFORMANCE+".X",unknown);return chain.proceed();}
-            confirm.invoke(chain.getThisObject());
-            ((Runnable)chain.getArg(0)).run();
-            return null;
-        },Runnable.class);
         hook(GameOptions.HIDE_DIABLO_DIALOG,PERFORMANCE,"setBiabloModeEnable",void.class,chain->{
             if(Boolean.TRUE.equals(chain.getArg(1))&&Boolean.TRUE.equals(chain.getArg(2)))
                 return chain.proceed(new Object[]{chain.getArg(0),true,false});

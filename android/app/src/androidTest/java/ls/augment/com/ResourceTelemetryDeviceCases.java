@@ -21,7 +21,7 @@ final class ResourceTelemetryDeviceCases {
         if(seconds>0) observeWrites(context,prefsDir,result,Math.min(180,seconds));
         LiveDiagnosticValues.requestForExport();
         JSONArray hosts=new JSONArray();
-        for(String raw:TelemetryCapture.collect().values()){
+        for(String raw:TelemetryCapture.collect(() -> RuntimeStateStore.requestEvidence(context, true)).values()){
             JSONObject snapshot=new JSONObject(raw);
             JSONArray hooks=snapshot.optJSONArray("hooks");
             hosts.put(new JSONObject().put("process",snapshot.optString("process"))

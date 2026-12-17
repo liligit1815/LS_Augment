@@ -15,7 +15,7 @@ diagnostics.write_text('package ls.augment.com; final class StartupDiagnostics {
 subprocess.run([str(JAVA_HOME / 'bin/javac.exe'), '-encoding', 'UTF-8', '-cp', str(ANDROID_JAR), '-d', str(OUT),
                 *[str(SOURCE / name) for name in ('RootShell.java', 'DurablePreferences.java', 'ResetWriteFence.java',
                                                 'ExtraDimControl.java', 'ExtraDimRuntime.java', 'ModuleSystemSettings.java',
-                                                'RefreshRateState.java', 'RefreshRateTransaction.java', 'RefreshRateDevice.java')],
+                                                'RefreshRateState.java', 'RefreshRatePolicyProbe.java', 'RefreshRateTransaction.java', 'RefreshRateDevice.java')],
                 str(diagnostics), str(ROOT / 'tools/TestModuleSystemSettings.java'),
                 str(ROOT / 'tools/TestRefreshRate.java')], check=True)
 reports = []

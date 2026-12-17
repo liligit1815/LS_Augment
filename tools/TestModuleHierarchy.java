@@ -144,9 +144,11 @@ public final class TestModuleHierarchy {
         for(IslandSceneRegistry.Scene scene:IslandSceneRegistry.scenes())owner(scene.key,"group/notifications/island");
         owner(GameOptions.MONITOR_PIN,"group/gaming/plugins");owner(GameOptions.SHOULDER_PIN,"group/gaming/shoulder");
         owner(GameOptions.HIDE_AWAKENING_TIP,"group/gaming/performance");
+        owner(GameOptions.HIDE_POWER_SAVING_TIP,"group/gaming/performance");
         owner(BypassChargingOptions.AUTO,"group/system_settings/battery");owner(BypassChargingOptions.LEVEL,"group/system_settings/battery");
         owner(BypassChargingOptions.HIDE_PROMPTS,"group/system_settings/battery");
-        require(ModuleHierarchy.activeCount(ModuleHierarchy.group("group/gaming/performance"),key->"1")==7,"Performance count includes the embedded super-resolution controls and awakening entry tip");
+        require(ModuleHierarchy.activeCount(ModuleHierarchy.group("group/gaming/performance"),key->"1")==8,"Performance count includes super-resolution and both independent mode tips");
+        require(ModuleHierarchy.activeCount(ModuleHierarchy.group("group/gaming/performance"),key->GameOptions.HIDE_POWER_SAVING_TIP.equals(key)?"1":"0")==1,"Low-power tip is independent of awakening");
         require(ModuleHierarchy.activeCount(ModuleHierarchy.group("group/audio/audio_gain"),key->ConfigSchema.AUDIO_GAIN_ENABLED.equals(key)?"1":"0")==1,"Audio gain count remains truthful");
         System.out.println("V2.0 presentation hierarchy: OK (15 categories, "+total+" capabilities, "+covered.size()+" generic keys, "+routes.size()+" route cases)");
     }
