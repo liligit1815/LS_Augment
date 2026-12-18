@@ -210,6 +210,15 @@ public class TestFeedbackEvents {
             check(FeedbackEvents.sample("ISLAND",event,4999,now)==null,"island code throttled");
         }
         check(FeedbackEvents.sample("ISLAND","session_submitted private text",100,now)==null,"no media data in feedback");
+        for(String event:new String[]{"entry_setBiabloModeEnable","entry_C0","entry_p0","entry_j0","entry_k0",
+                "callback_ran","callback_unverified","callback_failed","confirmation_disabled",
+                "confirmation_not_ready","confirmation_route_missing","confirmation_resources_missing"}){
+            String sample=FeedbackEvents.sample("DIABLO",event,100,now);
+            check(sample!=null&&FeedbackEvents.valid(sample,0,now),"game confirmation code must round trip");
+            check(FeedbackEvents.sample("DIABLO",event,5099,now)==null,"game code throttled independently");
+        }
+        check(FeedbackEvents.sample("DIABLO","entry_j0 private.game",100,now)==null,"no game name in feedback");
+        check(FeedbackEvents.sample("ISLAND","callback_ran",100,now)==null,"controller evidence is scoped");
         check(FeedbackEvents.sample("LYRICS","panel_vertical",100,now)!=null,"lyrics allowed");
         check(FeedbackEvents.sample("LYRICS","panel_vertical",5099,now)==null,"lyrics throttled");
         check(FeedbackEvents.sample("LYRICS","panel_vertical",5100,now)!=null,"lyrics 5s boundary");
