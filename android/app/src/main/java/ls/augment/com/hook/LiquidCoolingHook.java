@@ -23,6 +23,8 @@ final class LiquidCoolingHook {
     private static final int[] RETRY_MS={3_000,12_000,45_000,120_000};
     private final Method start, update, setter, resolve, read, turbo;
     private final Field context, handler, state, current, last, shutdown, mode;
+    private static final String[] LEGACY_FLAGS={"isCalling","isGameSceneEnable","isManualEnable",
+            "isPCGame","isQuickChargingEnable","isRunningEnable","isScreenUnlocked"};
     private volatile Session owner;
 
     static int install(AugmentModule module,ClassLoader loader){
@@ -78,7 +80,7 @@ final class LiquidCoolingHook {
         resolve=FanMembers.method(type,"getCurrentFlowSpeedValue",String.class,false,String.class);
         read=FanMembers.method(utils,"readNodeValue",String.class,true,String.class);
         FanMembers.method(utils,"setNodeValue",void.class,true,String.class,String.class);
-        turbo=FanMembers.method(bean,"isTurboModeEnable",boolean.class,false);
+        turbo=turboGetter(bean,data,type);
         context=FanMembers.field(type,"mContext",Context.class);
         handler=FanMembers.field(type,"mHandler",Handler.class);
         state=FanMembers.field(type,"mCurrentState",bean);
@@ -86,6 +88,43 @@ final class LiquidCoolingHook {
         last=FanMembers.field(type,"mLastLiquidCoolingEnable",boolean.class);
         shutdown=FanMembers.field(type,"mShutDown",boolean.class);
         mode=FanMembers.field(type,"mCurrentFlowSpeed",String.class);
+    }
+
+    private static Method turboGetter(Class<?> bean,Class<?> data,Class<?> controller)
+            throws ReflectiveOperationException{
+        try{return FanMembers.method(bean,"isTurboModeEnable",boolean.class,false);}
+        catch(NoSuchMethodException missing){
+            // Only the original three-speed model is known to have no turbo state.
+            // A changed getter, added mode or a partial bean must not opt into it.
+            for(Class<?> type:new Class<?>[]{bean,data,controller})rejectTurboMembers(type);
+            checkLegacyState(bean);
+            constant(data,"FLOW_SPEED_LOW_VALUE",LiquidCoolingPolicy.nativeSpeed("low"));
+            constant(data,"FLOW_SPEED_MID_VALUE",LiquidCoolingPolicy.nativeSpeed("mid"));
+            constant(data,"FLOW_SPEED_HIGH_VALUE",LiquidCoolingPolicy.nativeSpeed("fast"));
+            return null;
+        }
+    }
+
+    private static void rejectTurboMembers(Class<?> type)throws NoSuchMethodException{
+        for(Class<?> at=type;at!=null&&at!=Object.class;at=at.getSuperclass()){
+            for(Method m:at.getDeclaredMethods())if(m.getName().toLowerCase(java.util.Locale.ROOT).contains("turbo"))
+                throw new NoSuchMethodException(at.getName()+"."+m.getName()+":unknown_turbo");
+            for(Field f:at.getDeclaredFields())if(f.getName().toLowerCase(java.util.Locale.ROOT).contains("turbo"))
+                throw new NoSuchMethodException(at.getName()+"."+f.getName()+":unknown_turbo");
+        }
+    }
+
+    private static void checkLegacyState(Class<?> bean)throws ReflectiveOperationException{
+        FanMembers.field(bean,"flowSpeed",String.class);
+        FanMembers.method(bean,"getFlowSpeed",String.class,false);
+        for(String flag:LEGACY_FLAGS){
+            FanMembers.field(bean,flag,boolean.class);
+            FanMembers.method(bean,flag,boolean.class,false);
+        }
+        int count=0;
+        for(Class<?> at=bean;at!=null&&at!=Object.class;at=at.getSuperclass())
+            for(Field field:at.getDeclaredFields())if(!Modifier.isStatic(field.getModifiers()))count++;
+        if(count!=LEGACY_FLAGS.length+1)throw new NoSuchFieldException(bean.getName()+":unknown_state");
     }
 
     private static void constant(Class<?> data,String name,String expected)throws ReflectiveOperationException{
@@ -127,12 +166,18 @@ final class LiquidCoolingHook {
         boolean retryPending, deferMid;
         int attempts;
         Driver driver=Driver.UNKNOWN;
+        Class<?> checkedState;
         String requested="", applied="";
 
         Session(Object controller)throws ReflectiveOperationException{
             this.controller=controller;
             app=(Context)context.get(controller);
             queue=(Handler)handler.get(controller);
+            if(turbo==null){
+                if(controller.getClass()!=state.getDeclaringClass())rejectTurboMembers(controller.getClass());
+                checkedState=state.getType();
+                nativeTurbo();
+            }
             listener=()->queue.post(this::sync);
         }
 
@@ -142,7 +187,15 @@ final class LiquidCoolingHook {
         }
 
         boolean nativeTurbo()throws ReflectiveOperationException{
-            return Boolean.TRUE.equals(turbo.invoke(state.get(controller)));
+            Object value=state.get(controller);
+            if(value==null)throw new NoSuchFieldException("mCurrentState:null");
+            if(turbo!=null)return Boolean.TRUE.equals(turbo.invoke(value));
+            if(checkedState!=value.getClass()){
+                rejectTurboMembers(value.getClass());
+                checkLegacyState(value.getClass());
+                checkedState=value.getClass();
+            }
+            return false;
         }
 
         void initialize(){

@@ -113,6 +113,8 @@ public class TestStatusBarSnapshotRefresh {
     // PRODUCTION_ICON_STYLE_SETTING
     StatusBarGridSpec spec;
     int applications, appliedHeight, metricsStarted, metricsStopped,rejectedCleared;
+    class ClockWake {int starts; void start(){starts++;}}
+    final ClockWake clockWake=new ClockWake();
     void clearRejectedCapacity(){rejectedCleared++;}
     void restore() { applications++; }
     void applyHeight(int height) { appliedHeight = height; }
@@ -165,10 +167,13 @@ public class TestStatusBarSnapshotRefresh {
     check("layout_B".equals(coherent.spec.layout), "queued listener did not converge to B");
 
     int beforeDisable=state.root.iconLayoutRefreshes;
+    int wakeStarts=state.clockWake.starts;
     FeatureSettings.current = config(false, "layout_C", 40); state.refresh();
+    check(wakeStarts>0 && state.clockWake.starts==wakeStarts,"disabled layout must not start a wake listener");
     check(!state.active && state.appliedHeight == 0 && state.metricsStopped == 1, "disable failed to restore native layout");
     check(state.root.iconLayoutRefreshes==beforeDisable+1,"disable must restore native child clipping/margin ownership immediately");
     FeatureSettings.current = config(true, "layout_D", 40); state.refresh();
+    check(state.clockWake.starts==wakeStarts+1,"re-enable should register the clock wake listener once");
     check(state.active && "layout_D".equals(state.spec.layout) && state.appliedHeight == 40, "re-enable did not apply latest layout");
     check(state.root.iconLayoutRefreshes==beforeDisable+2,"reenable must refresh child-spacing ownership for new grid mode");
     int widthBefore = state.applications;

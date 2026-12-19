@@ -17,7 +17,7 @@ public final class FeedbackEvents {
             "CLOCK", Set.of("wake_refreshed", "wake_deferred", "visible_refresh", "native_fallback",
                     "source_hidden", "source_empty", "source_alpha_low", "split_hidden",
                     "split_alpha_low", "split_alpha_restored", "text_transparent", "text_unmeasured",
-                    "text_clipped", "draw_pending", "wake_unconfirmed", "wake_repaired"),
+                    "text_clipped", "draw_pending", "wake_unconfirmed", "wake_repaired", "unlock_alpha_restored"),
             "DIABLO", Set.of("entry_setBiabloModeEnable", "entry_C0", "entry_p0", "entry_j0", "entry_k0",
                     "callback_ran", "callback_unverified", "callback_failed", "confirmation_disabled",
                     "confirmation_not_ready", "confirmation_route_missing", "confirmation_resources_missing"),

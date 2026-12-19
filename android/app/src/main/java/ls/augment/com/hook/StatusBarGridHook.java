@@ -465,6 +465,7 @@ final class StatusBarGridHook {
         final List<FrameWitness> frameWitnesses=new ArrayList<>();
         boolean layoutDirty=true;
         View alphaAnchor,clockAlphaAnchor;
+        final ClockWake clockWake=new ClockWake();
         View nativeCapacityContainer; Boolean nativeCapacityOwner; PackingCapacityBlock packingCapacityBlock;
         final List<MetricsTick> metricTicks=new ArrayList<>();
         android.content.BroadcastReceiver metricsReceiver;
@@ -540,6 +541,108 @@ final class StatusBarGridHook {
                 placement.lastAlpha=alpha;
             }
             if(restored)HookTelemetry.event("CLOCK","split_alpha_restored");
+        }
+
+        // Grid ownership is independent of custom time formatting. Do not make a
+        // native minute clock depend on SystemUiHook's custom clock ticker.
+        final class ClockWake extends android.content.BroadcastReceiver implements Runnable {
+            private TextView source;
+            private boolean registered,armed,stableZero;
+            private int attempt;
+
+            void start(){
+                if(registered||isKeyguard(root)||!showItem("clock"))return;
+                android.content.IntentFilter filter=new android.content.IntentFilter();
+                filter.addAction(android.content.Intent.ACTION_SCREEN_OFF);
+                filter.addAction(android.content.Intent.ACTION_SCREEN_ON);
+                filter.addAction(android.content.Intent.ACTION_USER_PRESENT);
+                try{
+                    context.registerReceiver(this,filter,Context.RECEIVER_NOT_EXPORTED);
+                    registered=true;
+                }catch(RuntimeException error){
+                    FeatureSettings.diagnosticError(context,FeatureSettings.SYSTEMUI_LAST_ERROR,"clock_wake",error);
+                }
+            }
+
+            void stop(){
+                main.removeCallbacks(this);
+                if(registered)try{context.unregisterReceiver(this);}catch(RuntimeException ignored){}
+                registered=armed=false;
+                source=null;
+            }
+
+            void remember(View clock){
+                if(!registered||source==clock)return;
+                // Never infer a baseline from a different instance or an OEM fade.
+                source=null;
+                armed=false;
+                if(clock instanceof TextView&&clock.getAlpha()==1f&&clock.getTransitionAlpha()==1f
+                        &&clock.isShown()&&((TextView)clock).length()>0)source=(TextView)clock;
+            }
+
+            @Override public void onReceive(Context ignored,android.content.Intent intent){
+                if(!registered||source==null)return;
+                main.removeCallbacks(this);
+                if(android.content.Intent.ACTION_SCREEN_OFF.equals(intent.getAction())){
+                    armed=true;
+                    return;
+                }
+                if(!armed)return;
+                stableZero=false;
+                attempt=0;
+                main.postDelayed(this,240);
+            }
+
+            @Override public void run(){
+                if(!registered||!armed||!active||!attached||source==null)return;
+                try{
+                    if(unlocked()){
+                        Geometry g=geometry.get(source);
+                        boolean split=clockAlphaAnchor==source;
+                        boolean stale=canRestore(g,split);
+                        if(stale&&stableZero){
+                            armed=false;
+                            if(g!=null)g.alpha=1f;
+                            if(split)syncClockRowAlpha();
+                            else{
+                                source.setAlpha(1f);
+                                if(g!=null)g.lastAlpha=1f;
+                            }
+                            layoutDirty=true;
+                            root.requestLayout();
+                            root.invalidate();
+                            HookTelemetry.event("CLOCK","unlock_alpha_restored");
+                            return;
+                        }
+                        stableZero=stale;
+                    }else stableZero=false;
+                }catch(RuntimeException error){
+                    FeatureSettings.diagnosticError(context,FeatureSettings.SYSTEMUI_LAST_ERROR,"clock_unlock",error);
+                    return;
+                }
+                if(++attempt<5)main.postDelayed(this,attempt<3?240:480);
+            }
+
+            boolean unlocked(){
+                PowerManager power=context.getSystemService(PowerManager.class);
+                android.app.KeyguardManager keyguard=context.getSystemService(android.app.KeyguardManager.class);
+                return power!=null&&power.isInteractive()&&keyguard!=null&&!keyguard.isKeyguardLocked();
+            }
+
+            boolean canRestore(Geometry g,boolean split){
+                if(packingSuspended||!showItem("clock")||source.getAlpha()!=0f||source.length()==0
+                        ||!source.isShown()||source.getWidth()<=0||source.getHeight()<=0
+                        ||source.getTransitionAlpha()!=1f||!visibleFrame(root)
+                        ||alphaAnchor==null||!alphaAnchor.isShown()||overlayAlpha(root,alphaAnchor)!=1f
+                        ||overlayAlpha(root,source)!=1f||findView(root,"clock","status_bar_clock")!=source)return false;
+                // A selective layout drops a zero-alpha native box before it can
+                // be placed again. Only reclaim it if the grid owns that clock.
+                if(g==null){
+                    if(split||!editPolicy.item("clock"))return false;
+                }else if(!g.applied||g.alpha!=0f||g.lastAlpha!=0f)return false;
+                return !Boolean.FALSE.equals(SystemUiAdapter.field(source,"mClockVisibleByPolicy"))
+                        &&!Boolean.FALSE.equals(SystemUiAdapter.field(source,"mClockVisibleByUser"));
+            }
         }
         void clearRejectedCapacity(){if(packingCapacityBlock!=null){packingCapacityBlock.close();packingCapacityBlock=null;}}
         boolean holdRejectedCapacity(){
@@ -760,7 +863,7 @@ final class StatusBarGridHook {
                 FeatureSettings.diagnostic(context,FeatureSettings.SYSTEMUI_LAYOUT_STATE,"grid_v2;restored_native=1");
                 root.requestLayout(); return;}
             if(editPolicy.full||!"0".equals(snapshot.get(ConfigSchema.STATUSBAR_HEIGHT_DP)))applyHeight(Integer.parseInt(snapshot.get(ConfigSchema.STATUSBAR_HEIGHT_DP)));
-            SystemUiHook.refreshGridClock(root); startMetrics();root.requestLayout();root.invalidate();
+            SystemUiHook.refreshGridClock(root); startMetrics();clockWake.start();root.requestLayout();root.invalidate();
         }
 
         // Names belong to runtime OEM/module packages, not this APK's compile-time resources; preserve missing-resource fallback.
@@ -822,6 +925,7 @@ final class StatusBarGridHook {
                 if(systems==null)systems=findView(root,"statusIcons","status_icons");
                 View battery=findView(root,"battery","battery_view");
                 alphaAnchor=battery!=null?battery:systems;
+                clockWake.remember(clock);
                 float regionAlpha=overlayAlpha(root,battery!=null?battery:systems);
                 if(connectivityGroup()&&connectivityIcon!=null&&connectivityIcon.ready()){
                     circleTrial=true;
@@ -1083,6 +1187,7 @@ final class StatusBarGridHook {
             // A selective retry must leave native fallback before measuring, just as a full retry does.
             trialClockCapacity=clockCapacityInput(SystemUiHook.prepareGridClock(clock));
             if(systems==null)systems=findView(root,"statusIcons","status_icons");alphaAnchor=battery!=null?battery:systems;
+            clockWake.remember(clock);
             float alpha=overlayAlpha(root,alphaAnchor);if(overlay!=null)overlay.setAlpha(alpha);
             selectiveNative(units,hidden,"clock","clock",clock);
             selectiveGroup(units,hidden,"notifications",notifications);selectiveGroup(units,hidden,"system_icons",systems);
@@ -1994,6 +2099,7 @@ final class StatusBarGridHook {
         String temperatureLabel(String kind){return "gpu".equals(kind)?"G:":"C:";}
         String rate(long value){return value>=1024*1024?String.format(Locale.ROOT,"%.1fM",value/1048576d):String.format(Locale.ROOT,"%.0fK",value/1024d);}
         void stopMetrics(){
+            clockWake.stop();
             metricsGeneration++;
             if(metricsReceiver!=null){
                 try{context.unregisterReceiver(metricsReceiver);}catch(RuntimeException ignored){}

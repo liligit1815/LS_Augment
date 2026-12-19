@@ -67,6 +67,7 @@ public class Handler {
 "com.zte.cooling.common.util.Utils": """
 public class Utils {
  public static String enable="0",speed="80";
+ public static boolean turbo;
  public static int writes;
  public static String readNodeValue(String p){return p.endsWith("enable")?enable:speed;}
  public static void setNodeValue(String p,String value){
@@ -75,11 +76,12 @@ public class Utils {
  }
 }""",
 "com.zte.liquidcooling.LiquidCoolingData": """public class LiquidCoolingData {
+ public static final String FLOW_SPEED_LOW_VALUE="60",FLOW_SPEED_MID_VALUE="70",FLOW_SPEED_HIGH_VALUE="80";
  public static final String NODE_PATH_LIQUID_COOLING_MICROPUMP_ENABLE="/proc/driver/micropump/enable";
  public static final String NODE_PATH_LIQUID_COOLING_MICROPUMP_SPEED="/proc/driver/micropump/speed";
 }""",
 "com.zte.liquidcooling.bean.LiquidCoolingState": """public class LiquidCoolingState {
- public boolean turbo; public boolean isTurboModeEnable(){return turbo;}
+ public boolean isTurboModeEnable(){return com.zte.cooling.common.util.Utils.turbo;}
 }""",
 "com.zte.liquidcooling.policy.LiquidCoolingControllerIml": """
 import com.zte.cooling.common.util.Utils;
@@ -95,7 +97,7 @@ public class LiquidCoolingControllerIml {
  public void start(){}
  private void updateLiquidCoolingState(){}
  private String getCurrentFlowSpeedValue(String mode){
-  if(mCurrentState.turbo)return "90";
+  if(Utils.turbo)return "90";
   return "low".equals(mode)?(mismatch?"40":"60"):"mid".equals(mode)?"70":"80";
  }
  public void setFlowSpeed(){
@@ -209,6 +211,10 @@ public class LiquidCases {
   NubiaFeature.supported=false;
   eq(LiquidCoolingHook.install(module,loader),0);eq(FeatureSettings.capability,"no_pump");eq(Utils.writes,0);
   NubiaFeature.supported=true;
+  if(args[0].equals("reject")){
+   eq(LiquidCoolingHook.install(module,loader),0);eq(FeatureSettings.capability,"contract_missing");
+   eq(AugmentModule.hooks.isEmpty(),true);eq(Utils.writes,0);return;
+  }
   eq(LiquidCoolingHook.install(module,loader),2);
   var bad=new Child();bad.mismatch=true;attach(bad);eq(FeatureSettings.capability,"mapping_unknown");
   Context.proof=ProbeCases.proof(id27+"\\n"+sha,true);
@@ -224,8 +230,13 @@ public class LiquidCases {
   c.mCurrentFlowSpeed="low";c.setFlowSpeed();eq(Utils.speed,"90");
   save(false,4);eq(Utils.speed,"60");eq(Utils.enable,"1");
   save(true,2);eq(Utils.speed,"70");Utils.speed="68";Handler.drain();eq(FeatureSettings.state,"confirmed_speed=68");
-  c.mCurrentState.turbo=true;c.setFlowSpeed();eq(Utils.speed,"90");
-  save(true,3);eq(Utils.speed,"90");c.mCurrentState.turbo=false;c.setFlowSpeed();eq(Utils.speed,"80");
+  if(args[0].equals("turbo")){
+   Utils.turbo=true;c.setFlowSpeed();eq(Utils.speed,"90");
+   save(true,3);eq(Utils.speed,"90");Utils.turbo=false;c.setFlowSpeed();eq(Utils.speed,"80");
+  }else{
+   eq(select(c,"90"),"90");eq(FeatureSettings.capability,"mapping_changed");
+   c=new Child();c.mCurrentFlowSpeed="low";attach(c);waitFor("maximum");c.enable(true);
+  }
   c.mShutDown=true;int stop=Utils.writes;save(true,1);eq(Utils.writes,stop);
   c.mShutDown=false;save(true,4);eq(Utils.speed,"90");
   Utils.speed="17";android.os.Handler.drain();eq(FeatureSettings.capability,"readback_mismatch");
@@ -264,7 +275,7 @@ public class LiquidCases {
   waitFor("maximum");eq(Utils.speed,"70");Utils.speed="68";Handler.drain();
   eq(FeatureSettings.state,"confirmed_speed=68");legacy.enable(false);
   Utils.enable="";attach(new Child());eq(FeatureSettings.capability,"enable_unreadable");
-  System.out.println("Liquid controller offline: "+checks+" checks passed");
+  System.out.println("Liquid controller offline ("+args[0]+"): "+checks+" checks passed");
  }
 }"""
 }
@@ -279,4 +290,23 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text("package "+package+";\n"+body,encoding="utf8")
         sources.append(path)
     subprocess.run(["javac","-encoding","UTF-8","--release","17","-d",work,*sources],check=True)
-    subprocess.run(["java","-cp",work,"ls.augment.com.hook.LiquidCases"],check=True,timeout=20)
+    def exercise(kind):
+        subprocess.run(["java","-cp",work,"ls.augment.com.hook.LiquidCases",kind],check=True,timeout=20)
+    exercise("turbo")
+    # Same three-speed resolver and state API, but no turbo flag. Recompile only the bean.
+    flags = ("isCalling", "isGameSceneEnable", "isManualEnable", "isPCGame",
+             "isQuickChargingEnable", "isRunningEnable", "isScreenUnlocked")
+    legacy = "private String flowSpeed; public String getFlowSpeed(){return flowSpeed;}\n" + "".join(
+        f"private boolean {name}; public boolean {name}(){{return {name};}}\n" for name in flags)
+    def state(members, kind):
+        path=work/"LiquidCoolingState.java"
+        path.write_text("package com.zte.liquidcooling.bean; public class LiquidCoolingState {"
+                        +members+"}", encoding="utf8")
+        subprocess.run(["javac","--release","17","-d",work,path],check=True)
+        exercise(kind)
+    state(legacy,"legacy")
+    state(legacy+"public int isTurboModeEnable(){return 1;}","reject")
+    state(legacy+"private boolean boost;","reject")
+    state(legacy.replace("boolean isPCGame()", "boolean other()"),"reject")
+    state("", "reject")
+    print("Unknown state and mismatched signatures retained native control")

@@ -132,6 +132,8 @@ public final class TestStatusBarFailureCleanup {
           // TICK_CLOSE
         }
         final List<MetricsTick> metricTicks=new ArrayList<>();
+        class ClockWake {boolean listening=true;void stop(){listening=false;}}
+        final ClockWake clockWake=new ClockWake();
         void startSampleWorkers(){metricsReceiver=new Object();metricTicks.add(new MetricsTick());metricTicks.add(new MetricsTick());}
         int epoch=0,tickEpoch=0; long queued=0,metricsGeneration,lastWitness;boolean active=true,layoutFailed;
   Object batteryInk;View batteryInkView;String batteryInkInputs="",trialClockCapacity;boolean circleTrial;final List<View> circleNative=new ArrayList<>();
@@ -208,6 +210,7 @@ public final class TestStatusBarFailureCleanup {
   check(state.overlay==null&&oldOverlay.parent==null&&!state.root.children.contains(oldOverlay),"failed overlay is removed instead of leaving labels at zero");
   check(state.root.children.equals(List.of(nativeClock,nativeIcon)),"only native children remain in the root");
   check(state.metrics.isEmpty()&&Arrays.stream(state.clockLines).allMatch(Objects::isNull),"all custom metric and clock references cleared");
+  check(!state.clockWake.listening,"a failed grid must never repair clock opacity after unlock");
   check(state.metricTicks.isEmpty()&&state.metricsReceiver==null&&state.context.unregisters==1&&second.handler.clearCalls==1&&second.thread.quitCalls==1,"background worker and thread detached");
   check(oldWorker.pending.isEmpty()&&oldWorker.clearCalls==1,"pending background samples removed");
   check(oldThread.quitCalls==1,"metrics thread shut down");
@@ -287,6 +290,7 @@ public final class TestStatusBarFailureCleanup {
     check(state.geometry.isEmpty(),"fallback releases transform baselines before the next candidate");
    }
    check(state.metricTicks.size()==2&&state.metricsReceiver!=null&&state.metricsGeneration==9,"transient fallback retains listeners and metrics lifecycle");
+   check(state.clockWake.listening,"recoverable capacity fallback must retain the wake listener");
   }
   state.suspendPacking("crowded");
   check(StatusBarWifiAssetSpacingHook.rejects>0,"packing fallback revokes imported Wi-Fi cell placement before native restore");
