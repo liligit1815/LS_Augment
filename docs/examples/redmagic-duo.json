@@ -3,15 +3,15 @@
   "appId": "redmagic-duo",
   "packageName": "ls.augment.com",
   "release": {
-    "versionCode": 20966,
-    "versionName": "2.0.0-alpha1-test20966",
+    "versionCode": 20967,
+    "versionName": "2.0.0-alpha1-test20967",
     "minSdk": 35,
-    "publishedAt": "2026-12-18T01:21:42Z",
-    "notes": "- 修复部分游戏助手版本开启“隐藏破坏神模式提示”后仍弹出确认框的问题。\n- 优化高德导航、网易云音乐进入灵动岛时的重复动画和残影。\n- 修复部分机型长按音乐灵动岛只展开、无法返回播放器的问题。\n- 修复部分灵动岛场景开关一直显示等待检测的问题。\n- 更新后请重启手机。",
+    "publishedAt": "2026-12-19T10:03:12Z",
+    "notes": "- 修复部分机型完全熄屏后直接指纹解锁，状态栏时钟空白但仍占位的问题。\n- 修复部分旧版散热风扇应用下无法检测到液冷控制器、固定液冷档位不可用的问题。\n- 更新后请重启手机。",
     "apk": {
-      "url": "https://github.com/liligit1815/lispacerelease/releases/download/redmagic-duo-v20966/redmagic-duo-20966.apk",
-      "size": 17228264,
-      "sha256": "d09dbee3b180e3babda675449843883a4faa9e6038d66f42254a8207190168e1",
+      "url": "https://github.com/liligit1815/lispacerelease/releases/download/redmagic-duo-v20967/redmagic-duo-20967.apk",
+      "size": 17232176,
+      "sha256": "97689d02c80f488c0860e6454e946df2a7f87e75763a5bb9df327e58a1f59db9",
       "certificateSha256": "4e5c23c41de3d7d56f120309e9fe8dab7d53483c50ef18a176e00558abf7b8cb"
     }
   }
